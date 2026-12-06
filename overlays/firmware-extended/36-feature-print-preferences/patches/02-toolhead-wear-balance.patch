@@ -1,0 +1,58 @@
+--- rootfs.original/home/lava/klipper/klippy/extras/print_task_config.py	2026-12-06 15:24:48.214845325 +0000
++++ rootfs/home/lava/klipper/klippy/extras/print_task_config.py	2026-12-06 16:54:40.757113000 +0000
+@@ -478,7 +478,55 @@
+         except Exception as e:
+             logging.error("[print_task_config] set reprint info failed")
+ 
++    def _auto_balance_toolhead_wear(self):
++        flag = "/oem/printer_data/config/extended/toolhead_wear_balance.enabled"
++        wear_path = "/oem/printer_data/config/persistent/toolhead_wear.json"
++        if not os.path.exists(flag) or not os.path.exists(wear_path):
++            return
++        try:
++            used_g = self.print_task_config_2.get('filament_used_g') or []
++            active = [i for i in range(min(LOGICAL_EXTRUDER_NUM, len(used_g))) if (used_g[i] or 0) > 0]
++            if len(active) != 1:
++                return
++            t_idx = active[0]
++            cur_ch = self.print_task_config['extruder_map_table'][t_idx]
++            if cur_ch < 0 or cur_ch >= PHYSICAL_EXTRUDER_NUM:
++                return
++            self.update_filament_exist_flag()
++            exist = self.print_task_config.get('filament_exist') or []
++            ftypes = self.print_task_config.get('filament_type') or []
++            req_type = (ftypes[cur_ch] if cur_ch < len(ftypes) else "") or ""
++            with open(wear_path, "r", encoding="utf-8") as wf:
++                tools = (json.load(wf).get("tools") or {})
++            names = ["extruder", "extruder1", "extruder2", "extruder3"]
++            def score(ch):
++                d = tools.get(names[ch]) or {}
++                return (float(d.get("filament_mm") or 0) / 100000.0
++                        + float(d.get("heated_seconds") or 0) / 36000.0
++                        + float(d.get("switch_count") or 0) / 1000.0
++                        + float(d.get("error_count") or 0) * 5.0)
++            cands = []
++            for ch in range(PHYSICAL_EXTRUDER_NUM):
++                if ch >= len(exist) or not exist[ch]:
++                    continue
++                ctype = (ftypes[ch] if ch < len(ftypes) else "") or ""
++                if req_type and ctype and ctype.lower() != req_type.lower():
++                    continue
++                cands.append((score(ch), ch))
++            if not cands:
++                return
++            best_score, best_ch = min(cands)
++            cur_score = score(cur_ch)
++            if best_ch != cur_ch and best_score <= cur_score * 0.85:
++                tmp_map = list(self.print_task_config['extruder_map_table'])
++                tmp_map[t_idx] = best_ch
++                self.print_task_config['extruder_map_table'] = tmp_map
++                logging.info("[print_task_config] auto wear-balanced T%d -> physical T%d (%.2f vs %.2f)", t_idx, best_ch, best_score, cur_score)
++        except Exception as e:
++            logging.warning("[print_task_config] wear balance skipped: %s", str(e))
++
+     def set_new_print_info(self):
++        self._auto_balance_toolhead_wear()
+         if True not in self.print_task_config['extruders_used']:
+             tmp_extruders_used = list(self.print_task_config['extruders_used'])
+             for i in range(LOGICAL_EXTRUDER_NUM):

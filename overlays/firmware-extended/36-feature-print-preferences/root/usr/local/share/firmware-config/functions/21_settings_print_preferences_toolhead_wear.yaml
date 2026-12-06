@@ -1,0 +1,25 @@
+settings:
+  print_preferences:
+    items:
+      toolhead_wear_balance:
+        label: Auto Toolhead Wear Balancing
+        description: Routes single-tool prints to a lower-wear toolhead when compatible filament is loaded.
+        get_cmd:
+          - bash
+          - -c
+          - test -f /oem/printer_data/config/extended/toolhead_wear_balance.enabled && echo "enabled" || echo "disabled"
+        options:
+          enabled:
+            label: Enabled
+            confirm: "Enable automatic single-tool wear balancing across toolheads?"
+            cmd:
+              - bash
+              - -c
+              - mkdir -p /oem/printer_data/config/extended && touch /oem/printer_data/config/extended/toolhead_wear_balance.enabled
+          disabled:
+            label: Disabled
+            cmd:
+              - bash
+              - -c
+              - rm -f /oem/printer_data/config/extended/toolhead_wear_balance.enabled
+        default: disabled

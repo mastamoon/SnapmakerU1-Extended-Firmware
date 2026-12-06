@@ -31,7 +31,7 @@ def blank_tool():
     return {"filament_mm": 0.0, "filament_g": 0.0, "active_print_seconds": 0.0, "heated_seconds": 0.0, "switch_count": 0, "error_count": 0}
 
 def wear_score(d):
-    return round(float(d.get("filament_mm") or 0)/100000.0 + float(d.get("heated_seconds") or 0)/36000.0 + float(d.get("switch_count") or 0)/1000.0 + float(d.get("error_count") or 0)*5.0, 3)
+    return round(float(d.get("filament_mm") or 0)/100000.0, 3)
 
 def seed_history(st):
     try:

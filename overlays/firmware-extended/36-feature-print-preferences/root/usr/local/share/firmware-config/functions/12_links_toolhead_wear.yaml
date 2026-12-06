@@ -2,5 +2,5 @@ links:
   toolhead-wear:
     url: /toolhead-wear/
     icon: "⚖️"
-    label: Toolhead Wear Balancer
+    label: Toolhead Wear Tracker
     condition: null

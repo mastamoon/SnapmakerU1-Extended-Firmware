@@ -15,7 +15,6 @@ case "$1" in
       kill "$(cat "$PIDFILE")" 2>/dev/null || true
       rm -f "$PIDFILE"
     fi
-    pkill -f "$DAEMON" 2>/dev/null || true
     ;;
   restart)
     "$0" stop

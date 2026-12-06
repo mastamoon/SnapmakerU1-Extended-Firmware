@@ -3,9 +3,9 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
-<title>Toolhead Wear Balancer</title>
+<title>Toolhead Wear Tracker</title>
 <style>
-  :root{--bg:#121417;--card:#1b1f24;--border:#2c323b;--fg:#e6edf3;--muted:#8b949e;--acc:#3b82f6;--ok:#22c55e;--warn:#f59e0b;}
+  :root{--bg:#121417;--card:#1b1f24;--border:#2c323b;--fg:#e6edf3;--muted:#8b949e;--r0:#22c55e;--r1:#eab308;--r2:#f97316;--r3:#ef4444;}
   *{box-sizing:border-box;font-family:system-ui,-apple-system,sans-serif;}
   body{margin:0;padding:16px;background:var(--bg);color:var(--fg);}
   header{display:flex;flex-wrap:wrap;justify-content:space-between;align-items:center;gap:12px;margin-bottom:16px;padding-bottom:12px;border-bottom:1px solid var(--border);}
@@ -13,62 +13,57 @@
   .controls{display:flex;align-items:center;gap:10px;}
   .grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));gap:12px;}
   .card{background:var(--card);border:1px solid var(--border);border-radius:10px;padding:14px;}
-  .card.best{border-color:var(--ok);}
+  .card.rank-0{border-color:var(--r0);}
+  .card.rank-1{border-color:var(--r1);}
+  .card.rank-2{border-color:var(--r2);}
+  .card.rank-3{border-color:var(--r3);}
   .row{display:flex;justify-content:space-between;align-items:center;margin:6px 0;font-size:.9rem;}
   .muted{color:var(--muted);}
-  .badge{font-size:.75rem;padding:2px 8px;border-radius:999px;background:#1f2937;color:var(--ok);border:1px solid var(--ok);}
+  .badge{font-size:.75rem;padding:2px 8px;border-radius:999px;background:#1f2937;border:1px solid currentColor;}
+  .badge.rank-0{color:var(--r0);}
+  .badge.rank-1{color:var(--r1);}
+  .badge.rank-2{color:var(--r2);}
+  .badge.rank-3{color:var(--r3);}
   button{background:#252b33;color:var(--fg);border:1px solid var(--border);border-radius:6px;padding:6px 12px;cursor:pointer;font-size:.85rem;}
-  button.primary{background:var(--acc);border-color:var(--acc);color:#fff;}
   button:hover{opacity:.9;}
 </style>
 </head>
 <body>
 <header>
-  <h1>⚖️ Toolhead Wear Balancer</h1>
+  <h1>⚖️ Toolhead Wear Tracker</h1>
   <div class="controls">
-    <span id="state-lbl" class="muted">Loading…</span>
-    <button id="toggle-btn" class="primary" onclick="toggleBalancer()">Toggle</button>
     <button onclick="loadAll()">↻ Refresh</button>
   </div>
 </header>
 <div id="grid" class="grid"></div>
 <script>
 const NAMES=["extruder","extruder1","extruder2","extruder3"];
-let enabled=false;
+const RANKS=["Lowest Wear","Low Wear","Moderate Wear","Highest Wear"];
 async function loadAll(){
   const [stRes,klRes]=await Promise.all([
     fetch("/toolhead-wear/api/status").then(r=>r.json()),
     fetch("/printer/objects/query?print_task_config").then(r=>r.json()).catch(()=>({}))
   ]);
-  enabled=!!stRes.enabled;
-  const lbl=document.getElementById("state-lbl");
-  lbl.textContent=enabled?"Auto-Balance: ENABLED":"Auto-Balance: DISABLED";
-  lbl.style.color=enabled?"var(--ok)":"var(--muted)";
-  document.getElementById("toggle-btn").textContent=enabled?"Disable":"Enable";
   const ptc=((klRes.result||{}).status||{}).print_task_config||{};
   const ftypes=ptc.filament_type||[],fexist=ptc.filament_exist||[];
-  const scores=NAMES.map(n=>Number((stRes.tools[n]||{}).score||0));
-  const minScore=Math.min(...scores);
+  const order=NAMES.map((n,i)=>({i,score:Number((stRes.tools[n]||{}).score||0)}))
+    .sort((a,b)=>a.score-b.score||a.i-b.i);
+  const rankOf={};
+  order.forEach((item,r)=>{rankOf[item.i]=r;});
   const g=document.getElementById("grid"); g.innerHTML="";
   NAMES.forEach((n,i)=>{
     const d=stRes.tools[n]||{};
-    const isBest=Number(d.score||0)===minScore;
+    const r=rankOf[i];
     const fInfo=fexist[i]?(ftypes[i]||"Loaded"):"Empty";
     const c=document.createElement("div");
-    c.className="card"+(isBest?" best":"");
-    c.innerHTML=`<div class="row"><strong>T${i} (${fInfo})</strong>${isBest?'<span class="badge">Lowest Wear</span>':''}</div>
+    c.className="card rank-"+r;
+    c.innerHTML=`<div class="row"><strong>T${i} (${fInfo})</strong><span class="badge rank-${r}">${RANKS[r]}</span></div>
       <div class="row"><span class="muted">Wear Score</span><strong>${Number(d.score||0).toFixed(2)}</strong></div>
       <div class="row"><span class="muted">Filament</span><span>${(Number(d.filament_mm||0)/1000).toFixed(2)} m (${Number(d.filament_g||0).toFixed(0)} g)</span></div>
-      <div class="row"><span class="muted">Heated Time</span><span>${(Number(d.heated_seconds||0)/3600).toFixed(1)} hrs</span></div>
-      <div class="row"><span class="muted">Active Print</span><span>${(Number(d.active_print_seconds||0)/3600).toFixed(1)} hrs</span></div>
-      <div class="row"><span class="muted">Dock Swaps / Err</span><span>${d.switch_count||0} / ${d.error_count||0}</span></div>
+      <div class="row"><span class="muted">Dock Swaps</span><span>${d.switch_count||0}</span></div>
       <div class="row" style="margin-top:10px;justify-content:flex-end"><button onclick="resetTool(${i})">Reset T${i}</button></div>`;
     g.appendChild(c);
   });
-}
-async function toggleBalancer(){
-  await fetch("/toolhead-wear/api/toggle",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({enabled:!enabled})});
-  loadAll();
 }
 async function resetTool(idx){
   if(!confirm("Reset wear counters for T"+idx+"?")) return;

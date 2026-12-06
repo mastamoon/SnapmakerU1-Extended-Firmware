@@ -15,6 +15,9 @@ case "$1" in
       kill "$(cat "$PIDFILE")" 2>/dev/null || true
       rm -f "$PIDFILE"
     fi
+    for pid in $(pgrep -f "/usr/bin/python3 /usr/local/sbin/toolhead-wear-tracker.py" 2>/dev/null); do
+      kill "$pid" 2>/dev/null || true
+    done
     ;;
   restart)
     "$0" stop

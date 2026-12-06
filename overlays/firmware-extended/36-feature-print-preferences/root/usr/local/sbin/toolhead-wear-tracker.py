@@ -1,11 +1,15 @@
 #!/usr/bin/env python3
-import json, os, signal, sys, time, urllib.request
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+import json, os, signal, sys, threading, time, urllib.request
 
 MOONRAKER = "http://127.0.0.1:7125"
 PDIR = "/oem/printer_data/config/persistent"
+FLAG_FILE = "/oem/printer_data/config/extended/toolhead_wear_balance.enabled"
 WEAR_FILE = os.path.join(PDIR, "toolhead_wear.json")
 SW_FILE = os.path.join(PDIR, "extruder_switch_recorder.json")
 TOOLS = ["extruder", "extruder1", "extruder2", "extruder3"]
+LOCK = threading.Lock()
+STATE = {"version": 1, "seeded_from_history": False, "updated_at": None, "tools": {}}
 RUNNING = True
 
 def on_sig(_s, _f):
@@ -26,6 +30,9 @@ def save_json(path, data):
 def blank_tool():
     return {"filament_mm": 0.0, "filament_g": 0.0, "active_print_seconds": 0.0, "heated_seconds": 0.0, "switch_count": 0, "error_count": 0}
 
+def wear_score(d):
+    return round(float(d.get("filament_mm") or 0)/100000.0 + float(d.get("heated_seconds") or 0)/36000.0 + float(d.get("switch_count") or 0)/1000.0 + float(d.get("error_count") or 0)*5.0, 3)
+
 def seed_history(st):
     try:
         jobs = (get_json(f"{MOONRAKER}/server/history/list?limit=2000").get("result") or {}).get("jobs") or []
@@ -33,18 +40,14 @@ def seed_history(st):
         return False
     mm, gr = [0.0]*4, [0.0]*4
     for j in jobs:
-        if j.get("status") != "completed":
-            continue
+        if j.get("status") != "completed": continue
         m = j.get("metadata") or {}
-        umm = m.get("filament_used_mm") or []
-        ugr = m.get("filament_weights") or m.get("filament_weight") or []
+        umm, ugr = m.get("filament_used_mm") or [], m.get("filament_weights") or m.get("filament_weight") or []
         for i in range(min(4, len(umm))):
             mm[i] += max(0.0, float(umm[i] or 0.0))
-            if i < len(ugr):
-                gr[i] += max(0.0, float(ugr[i] or 0.0))
+            if i < len(ugr): gr[i] += max(0.0, float(ugr[i] or 0.0))
     for i, t in enumerate(TOOLS):
-        st["tools"][t]["filament_mm"] = round(mm[i], 3)
-        st["tools"][t]["filament_g"] = round(gr[i], 3)
+        st["tools"][t]["filament_mm"], st["tools"][t]["filament_g"] = round(mm[i], 3), round(gr[i], 3)
     st["seeded_from_history"] = True
     return True
 
@@ -55,34 +58,71 @@ def load_state():
             d = json.load(open(WEAR_FILE, "r", encoding="utf-8"))
             st["seeded_from_history"] = bool(d.get("seeded_from_history"))
             for t in TOOLS:
-                if isinstance((d.get("tools") or {}).get(t), dict):
-                    st["tools"][t].update(d["tools"][t])
-        except Exception:
-            pass
+                if isinstance((d.get("tools") or {}).get(t), dict): st["tools"][t].update(d["tools"][t])
+        except Exception: pass
     if not st["seeded_from_history"]:
         for _ in range(15):
-            if not RUNNING or (seed_history(st) and not save_json(WEAR_FILE, st)):
-                break
+            if not RUNNING or (seed_history(st) and not save_json(WEAR_FILE, st)): break
             time.sleep(2.0)
     return st
 
 def sync_sw(st):
-    if not os.path.exists(SW_FILE):
-        return
+    if not os.path.exists(SW_FILE): return
     try:
         sw = json.load(open(SW_FILE, "r", encoding="utf-8"))
         for t in TOOLS:
             if isinstance(sw.get(t), dict):
                 st["tools"][t]["switch_count"] = int(sw[t].get("switch_count") or 0)
                 st["tools"][t]["error_count"] = int(sw[t].get("error_count") or 0)
-    except Exception:
-        pass
+    except Exception: pass
+
+class Handler(BaseHTTPRequestHandler):
+    def log_message(self, *_a): pass
+    def _send(self, code, obj):
+        b = json.dumps(obj).encode("utf-8")
+        self.send_response(code)
+        self.send_header("Content-Type", "application/json")
+        self.send_header("Content-Length", str(len(b)))
+        self.end_headers()
+        self.wfile.write(b)
+    def do_GET(self):
+        if not self.path.startswith("/api/status"): return self._send(404, {"error": "not found"})
+        with LOCK:
+            out = json.loads(json.dumps(STATE))
+        for t in TOOLS:
+            out["tools"][t]["score"] = wear_score(out["tools"][t])
+        out["enabled"] = os.path.exists(FLAG_FILE)
+        self._send(200, out)
+    def do_POST(self):
+        ln = int(self.headers.get("Content-Length") or 0)
+        body = json.loads(self.rfile.read(ln) or b"{}")
+        if self.path.startswith("/api/toggle"):
+            en = bool(body.get("enabled"))
+            if en:
+                os.makedirs(os.path.dirname(FLAG_FILE), exist_ok=True)
+                open(FLAG_FILE, "a").close()
+            elif os.path.exists(FLAG_FILE):
+                os.remove(FLAG_FILE)
+            return self._send(200, {"enabled": os.path.exists(FLAG_FILE)})
+        if self.path.startswith("/api/reset"):
+            idx = int(body.get("tool", -1))
+            if 0 <= idx < 4:
+                with LOCK:
+                    STATE["tools"][TOOLS[idx]] = blank_tool()
+                    STATE["updated_at"] = int(time.time())
+                    save_json(WEAR_FILE, STATE)
+                return self._send(200, {"ok": True})
+        self._send(400, {"error": "bad request"})
 
 def main():
+    global STATE
     signal.signal(signal.SIGTERM, on_sig)
     signal.signal(signal.SIGINT, on_sig)
-    st = load_state()
-    sync_sw(st)
+    with LOCK:
+        STATE = load_state()
+        sync_sw(STATE)
+    srv = ThreadingHTTPServer(("127.0.0.1", 9095), Handler)
+    threading.Thread(target=srv.serve_forever, daemon=True).start()
     last_e, t0, tsave, dirty = {}, time.monotonic(), time.monotonic(), True
     while RUNNING:
         now = time.monotonic()
@@ -91,32 +131,33 @@ def main():
             s = (get_json(f"{MOONRAKER}/printer/objects/query?print_stats&toolhead&{'&'.join(TOOLS)}").get("result") or {}).get("status") or {}
             printing = (s.get("print_stats") or {}).get("state") == "printing"
             act = (s.get("toolhead") or {}).get("extruder") or ""
-            for t in TOOLS:
-                es = s.get(t) or {}
-                e = st["tools"][t]
-                if float(es.get("temperature") or 0.0) >= 150.0:
-                    e["heated_seconds"] = round(e["heated_seconds"] + dt, 2); dirty = True
-                if printing and t == act:
-                    e["active_print_seconds"] = round(e["active_print_seconds"] + dt, 2); dirty = True
-                if es.get("position") is not None:
-                    pos = float(es["position"])
-                    prev = last_e.get(t)
-                    last_e[t] = pos
-                    if printing and prev is not None and 0.0 < (pos - prev) < 500.0:
-                        dmm = pos - prev
-                        e["filament_mm"] = round(e["filament_mm"] + dmm, 3)
-                        e["filament_g"] = round(e["filament_g"] + dmm * 0.00298, 3); dirty = True
-            sync_sw(st)
-        except Exception:
-            pass
+            with LOCK:
+                for t in TOOLS:
+                    es, e = s.get(t) or {}, STATE["tools"][t]
+                    if float(es.get("temperature") or 0.0) >= 150.0:
+                        e["heated_seconds"] = round(e["heated_seconds"] + dt, 2); dirty = True
+                    if printing and t == act:
+                        e["active_print_seconds"] = round(e["active_print_seconds"] + dt, 2); dirty = True
+                    if es.get("position") is not None:
+                        pos, prev = float(es["position"]), last_e.get(t)
+                        last_e[t] = pos
+                        if printing and prev is not None and 0.0 < (pos - prev) < 500.0:
+                            dmm = pos - prev
+                            e["filament_mm"] = round(e["filament_mm"] + dmm, 3)
+                            e["filament_g"] = round(e["filament_g"] + dmm * 0.00298, 3); dirty = True
+                sync_sw(STATE)
+        except Exception: pass
         if dirty and (now - tsave) >= 30.0:
-            st["updated_at"] = int(time.time())
-            try: save_json(WEAR_FILE, st); tsave, dirty = now, False
-            except Exception: pass
+            with LOCK:
+                STATE["updated_at"] = int(time.time())
+                try: save_json(WEAR_FILE, STATE); tsave, dirty = now, False
+                except Exception: pass
         time.sleep(2.0)
-    st["updated_at"] = int(time.time()); sync_sw(st)
-    try: save_json(WEAR_FILE, st)
-    except Exception: pass
+    srv.shutdown()
+    with LOCK:
+        STATE["updated_at"] = int(time.time()); sync_sw(STATE)
+        try: save_json(WEAR_FILE, STATE)
+        except Exception: pass
 
 if __name__ == "__main__":
     main()

@@ -121,6 +121,7 @@ def main():
     with LOCK:
         STATE = load_state()
         sync_sw(STATE)
+    ThreadingHTTPServer.allow_reuse_address = True
     srv = ThreadingHTTPServer(("127.0.0.1", 9095), Handler)
     threading.Thread(target=srv.serve_forever, daemon=True).start()
     last_e, t0, tsave, dirty = {}, time.monotonic(), time.monotonic(), True

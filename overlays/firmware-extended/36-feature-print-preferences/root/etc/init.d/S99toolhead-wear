@@ -1,9 +1,26 @@
 #!/bin/sh
 DAEMON="/usr/local/sbin/toolhead-wear-tracker.py"
 PIDFILE="/var/run/toolhead-wear-tracker.pid"
+ENABLED_FLAG="/oem/printer_data/config/extended/toolhead_wear_balance.enabled"
+SIDEBAR_FLAG="/oem/printer_data/config/extended/toolhead_wear_sidebar.enabled"
+SIDEBAR_SRC="/usr/local/toolhead-wear/nginx-sidebar.conf"
+SIDEBAR_DST="/etc/nginx/fluidd.d/toolhead-wear-sidebar.conf"
+
+sync_sidebar() {
+  if [ -f "$ENABLED_FLAG" ] && [ -f "$SIDEBAR_FLAG" ] && [ -f "$SIDEBAR_SRC" ]; then
+    cp "$SIDEBAR_SRC" "$SIDEBAR_DST"
+  else
+    rm -f "$SIDEBAR_DST"
+  fi
+}
 
 case "$1" in
   start)
+    if [ ! -f "$ENABLED_FLAG" ]; then
+      rm -f "$SIDEBAR_DST"
+      exit 0
+    fi
+    sync_sidebar
     if [ -f "$PIDFILE" ] && kill -0 "$(cat "$PIDFILE")" 2>/dev/null; then
       exit 0
     fi

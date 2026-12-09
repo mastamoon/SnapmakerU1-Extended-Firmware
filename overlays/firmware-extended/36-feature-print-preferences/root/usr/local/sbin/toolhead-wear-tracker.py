@@ -8,6 +8,7 @@ PDIR = "/oem/printer_data/config/persistent"
 PRINTER_CFG = "/oem/printer_data/config/printer.cfg"
 FLAG_FILE = "/oem/printer_data/config/extended/toolhead_wear_balance.enabled"
 SIDEBAR_FILE = "/oem/printer_data/config/extended/toolhead_wear_sidebar.enabled"
+CARD_FILE = "/oem/printer_data/config/extended/toolhead_wear_card.enabled"
 SIDEBAR_CONF_SRC = "/usr/local/toolhead-wear/nginx-sidebar.conf"
 SIDEBAR_CONF_DST = "/etc/nginx/fluidd.d/toolhead-wear-sidebar.conf"
 
@@ -40,18 +41,30 @@ def _reload_nginx():
     subprocess.run(["nginx", "-t"], check=False, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     subprocess.run(["/etc/init.d/S50nginx", "reload"], check=False, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
 
-def sync_sidebar_conf(enabled):
-    os.makedirs(os.path.dirname(SIDEBAR_FILE), exist_ok=True)
+def _set_flag(flag_path, enabled):
+    os.makedirs(os.path.dirname(flag_path), exist_ok=True)
     try:
-        os.chmod(os.path.dirname(SIDEBAR_FILE), 0o755)
+        os.chmod(os.path.dirname(flag_path), 0o755)
     except OSError:
         pass
     if enabled:
-        open(SIDEBAR_FILE, "a").close()
+        open(flag_path, "a").close()
         try:
-            os.chmod(SIDEBAR_FILE, 0o644)
+            os.chmod(flag_path, 0o644)
         except OSError:
             pass
+    elif os.path.exists(flag_path):
+        os.remove(flag_path)
+
+def sync_ui_conf(sidebar_en=None, card_en=None, reload_web=True):
+    if sidebar_en is not None:
+        _set_flag(SIDEBAR_FILE, bool(sidebar_en))
+    if card_en is not None:
+        _set_flag(CARD_FILE, bool(card_en))
+    sb_active = os.path.exists(SIDEBAR_FILE)
+    cd_active = os.path.exists(CARD_FILE)
+    any_active = sb_active or cd_active
+    if any_active:
         if os.path.exists(SIDEBAR_CONF_SRC):
             os.makedirs(os.path.dirname(SIDEBAR_CONF_DST), exist_ok=True)
             with open(SIDEBAR_CONF_SRC, "rb") as rf, open(SIDEBAR_CONF_DST, "wb") as wf:
@@ -62,12 +75,12 @@ def sync_sidebar_conf(enabled):
                 pass
         _sync_ui_indexes(True)
     else:
-        if os.path.exists(SIDEBAR_FILE):
-            os.remove(SIDEBAR_FILE)
         if os.path.exists(SIDEBAR_CONF_DST):
             os.remove(SIDEBAR_CONF_DST)
         _sync_ui_indexes(False)
-    threading.Timer(0.2, _reload_nginx).start()
+    if reload_web:
+        threading.Timer(0.2, _reload_nginx).start()
+    return {"sidebar": sb_active, "card": cd_active}
 
 WEAR_FILE = os.path.join(PDIR, "toolhead_wear.json")
 SW_FILE = os.path.join(PDIR, "extruder_switch_recorder.json")
@@ -325,8 +338,12 @@ class Handler(BaseHTTPRequestHandler):
         parsed = urlparse(self.path)
         path = parsed.path
         qs = parse_qs(parsed.query)
-        if path.startswith("/api/sidebar"):
-            return self._send(200, {"sidebar": os.path.exists(SIDEBAR_FILE) and os.path.exists(SIDEBAR_CONF_DST)})
+        if path.startswith("/api/sidebar") or path.startswith("/api/ui"):
+            has_conf = os.path.exists(SIDEBAR_CONF_DST)
+            return self._send(200, {
+                "sidebar": os.path.exists(SIDEBAR_FILE) and has_conf,
+                "card": os.path.exists(CARD_FILE) and has_conf,
+            })
         if path.startswith("/api/backup"):
             sel_indices = []
             if "tools" in qs:
@@ -401,10 +418,11 @@ class Handler(BaseHTTPRequestHandler):
                 STATE["updated_at"] = int(time.time())
                 save_json(WEAR_FILE, STATE)
             return self._send(200, {"score_mode": mode})
-        if self.path.startswith("/api/sidebar"):
-            sb = bool(body.get("enabled"))
-            sync_sidebar_conf(sb)
-            return self._send(200, {"sidebar": os.path.exists(SIDEBAR_FILE) and os.path.exists(SIDEBAR_CONF_DST)})
+        if self.path.startswith("/api/sidebar") or self.path.startswith("/api/ui"):
+            sb = bool(body["sidebar"]) if "sidebar" in body else (bool(body["enabled"]) if "enabled" in body else None)
+            cd = bool(body["card"]) if "card" in body else None
+            res = sync_ui_conf(sidebar_en=sb, card_en=cd)
+            return self._send(200, res)
         if self.path.startswith("/api/toggle"):
             en = bool(body.get("enabled"))
             if en:
@@ -412,7 +430,7 @@ class Handler(BaseHTTPRequestHandler):
                 open(FLAG_FILE, "a").close()
             elif os.path.exists(FLAG_FILE):
                 os.remove(FLAG_FILE)
-                sync_sidebar_conf(False)
+                sync_ui_conf(sidebar_en=False, card_en=False)
             return self._send(200, {"enabled": os.path.exists(FLAG_FILE)})
         if self.path.startswith("/api/reset"):
             idx = int(body.get("tool", -1))

@@ -701,6 +701,8 @@
     item.id = SETTINGS_ITEM_ID;
     item.draggable = true;
 
+    item.querySelectorAll('input').forEach(inp => inp.remove());
+
     const svgs = item.querySelectorAll('svg');
     if (svgs.length >= 2) {
       svgs[1].setAttribute('viewBox', '0 0 24 24');
@@ -722,17 +724,39 @@
     }
 
     const chkSvg = svgs[svgs.length - 1];
-    const hitArea =
-      (chkSvg && (chkSvg.closest('.v-simple-checkbox, .v-input--selection-controls__input, .v-input') || chkSvg.parentElement)) ||
-      item;
-    hitArea.classList.add('thw-chk-hit');
-    hitArea.addEventListener('click', e => {
+    let actionWrap =
+      chkSvg && (chkSvg.closest('.v-list-item__action, .v-simple-checkbox, .v-input, button') || chkSvg.parentElement);
+    if (actionWrap === item) actionWrap = chkSvg ? chkSvg.parentElement : null;
+
+    if (actionWrap) {
+      actionWrap.classList.add('thw-chk-hit');
+      actionWrap.style.pointerEvents = 'auto';
+      actionWrap.style.cursor = 'pointer';
+    }
+    if (chkSvg && chkSvg.parentElement) {
+      chkSvg.parentElement.style.pointerEvents = 'auto';
+      chkSvg.parentElement.style.cursor = 'pointer';
+    }
+
+    item.addEventListener('click', e => {
+      const rect = item.getBoundingClientRect();
+      const inAction = (actionWrap && actionWrap.contains(e.target)) || (e.clientX >= rect.right - 56);
+      if (!inAction) return;
       e.stopPropagation();
       e.preventDefault();
       const next = !uiPrefs.card;
       syncClonedCheckboxVisual(item, next);
       updateServerUiFlag({ card: next });
-    });
+    }, true);
+
+    const gripSvg = svgs[0];
+    let gripWrap = gripSvg && (gripSvg.closest('.handle, .v-list-item__icon, button, span, div') || gripSvg.parentElement);
+    if (gripWrap === item) gripWrap = gripSvg ? gripSvg.parentElement : null;
+    if (gripWrap) {
+      gripWrap.style.cursor = 'grab';
+      gripWrap.addEventListener('mousedown', e => e.stopPropagation());
+      gripWrap.addEventListener('pointerdown', e => e.stopPropagation());
+    }
 
     item.addEventListener('dragstart', e => {
       isDraggingSetting = true;

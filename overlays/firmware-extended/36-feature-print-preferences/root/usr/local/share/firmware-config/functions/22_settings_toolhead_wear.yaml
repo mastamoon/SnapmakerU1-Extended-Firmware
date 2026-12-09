@@ -30,6 +30,11 @@ settings:
               - bash
               - -xc
               - |
-                rm -f /oem/printer_data/config/extended/toolhead_wear_balance.enabled &&
-                /etc/init.d/S99toolhead-wear stop
+                rm -f /oem/printer_data/config/extended/toolhead_wear_balance.enabled /oem/printer_data/config/extended/toolhead_wear_sidebar.enabled &&
+                /etc/init.d/S99toolhead-wear stop;
+                rm -f /etc/nginx/fluidd.d/toolhead-wear-sidebar.conf &&
+                if [ -f /home/lava/mainsail/index.html ]; then
+                  sed -i 's|<script defer src="/toolhead-wear-sidebar.js"></script>||g' /home/lava/mainsail/index.html
+                fi &&
+                /etc/init.d/S50nginx reload
         default: disabled

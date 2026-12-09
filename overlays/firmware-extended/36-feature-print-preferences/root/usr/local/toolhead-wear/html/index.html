@@ -10,7 +10,11 @@
   body{margin:0;padding:16px;background:var(--bg);color:var(--fg);}
   header{display:flex;flex-wrap:wrap;justify-content:space-between;align-items:center;gap:12px;margin-bottom:16px;padding-bottom:12px;border-bottom:1px solid var(--border);}
   h1{margin:0;font-size:1.25rem;}
-  .controls{display:flex;align-items:center;gap:10px;}
+  .controls{display:flex;flex-wrap:wrap;align-items:center;gap:10px;}
+  .mode-group{display:inline-flex;background:#161a1f;border:1px solid var(--border);border-radius:6px;overflow:hidden;}
+  .mode-group button{border:0;border-right:1px solid var(--border);border-radius:0;background:transparent;color:var(--muted);padding:6px 10px;font-size:.82rem;}
+  .mode-group button:last-child{border-right:0;}
+  .mode-group button.active{background:#2d3540;color:var(--fg);font-weight:600;}
   .grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));gap:12px;}
   .card{background:var(--card);border:1px solid var(--border);border-radius:10px;padding:14px;}
   .card.rank-0{border-color:var(--r0);}
@@ -19,6 +23,7 @@
   .card.rank-3{border-color:var(--r3);}
   .row{display:flex;justify-content:space-between;align-items:center;margin:6px 0;font-size:.9rem;}
   .muted{color:var(--muted);}
+  .sub-note{font-size:.75rem;color:var(--muted);}
   .hw-id{font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:.72rem;color:var(--fg);}
   .badge{font-size:.75rem;padding:2px 8px;border-radius:999px;background:#1f2937;border:1px solid currentColor;}
   .badge.rank-0{color:var(--r0);}
@@ -44,6 +49,11 @@
   <h1>⚖️ Toolhead Wear Tracker</h1>
   <div class="controls">
     <a href="/" style="color:var(--fg);text-decoration:none;background:#252b33;border:1px solid var(--border);border-radius:6px;padding:6px 12px;font-size:.85rem;">← Back</a>
+    <div class="mode-group" role="group" aria-label="Wear Score Mode">
+      <button id="mode-filament" onclick="setScoreMode('filament')" title="1.00 pt per 100 m of filament">Filament</button>
+      <button id="mode-swaps" onclick="setScoreMode('swaps')" title="1.00 pt per 100 dock swaps">Dock Swaps</button>
+      <button id="mode-hybrid" onclick="setScoreMode('hybrid')" title="50% Filament + 50% Dock Swaps">Hybrid</button>
+    </div>
     <button id="sbBtn" onclick="toggleSidebar()">Sidebar Link: ...</button>
     <button onclick="loadAll()">↻ Refresh</button>
   </div>
@@ -69,6 +79,11 @@
 <script>
 const NAMES=["extruder","extruder1","extruder2","extruder3"];
 const RANKS=["Lowest Wear","Low Wear","Moderate Wear","Highest Wear"];
+const MODE_HINTS={
+  filament:"1 pt / 100m",
+  swaps:"1 pt / 100 swaps",
+  hybrid:"50% filament + 50% swaps"
+};
 let latestTools={};
 let pendingResetIdx=null;
 
@@ -79,6 +94,11 @@ async function loadAll(){
     fetch("/printer/objects/query?print_task_config").then(r=>r.json()).catch(()=>({}))
   ]);
   latestTools=stRes.tools||{};
+  const mode=stRes.score_mode||"filament";
+  ["filament","swaps","hybrid"].forEach(m=>{
+    const el=document.getElementById("mode-"+m);
+    if(el) el.classList.toggle("active",m===mode);
+  });
   const sbBtn=document.getElementById("sbBtn");
   if(sbBtn){sbBtn.textContent=sbRes.sidebar?"Sidebar Link: ON":"Sidebar Link: OFF";sbBtn.dataset.enabled=sbRes.sidebar?"1":"0";}
   const ptc=((klRes.result||{}).status||{}).print_task_config||{};
@@ -96,13 +116,18 @@ async function loadAll(){
     const c=document.createElement("div");
     c.className="card rank-"+r;
     c.innerHTML=`<div class="row"><strong>T${i} (${fInfo})</strong><span class="badge rank-${r}">${RANKS[r]}</span></div>
-      <div class="row"><span class="muted">Wear Score</span><strong>${Number(d.score||0).toFixed(2)}</strong></div>
+      <div class="row"><span class="muted">Wear Score <span class="sub-note">(${MODE_HINTS[mode]||""})</span></span><strong>${Number(d.score||0).toFixed(2)}</strong></div>
       <div class="row"><span class="muted">Filament</span><span>${(Number(d.filament_mm||0)/1000).toFixed(2)} m (${Number(d.filament_g||0).toFixed(0)} g)</span></div>
       <div class="row"><span class="muted">Dock Swaps</span><span>${d.switch_count||0}</span></div>
       <div class="row"><span class="muted">ID</span><span class="hw-id" title="Hardware Serial ID">${hwId}</span></div>
       <div class="row" style="margin-top:10px;justify-content:flex-end"><button onclick="openResetModal(${i})">Reset T${i}</button></div>`;
     g.appendChild(c);
   });
+}
+
+async function setScoreMode(mode){
+  await fetch("/toolhead-wear/api/mode",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({mode})});
+  await loadAll();
 }
 
 function openResetModal(idx){

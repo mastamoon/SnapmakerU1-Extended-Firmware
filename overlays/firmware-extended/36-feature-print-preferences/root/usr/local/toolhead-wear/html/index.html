@@ -37,13 +37,23 @@
   .toast.err{border-color:var(--r3);background:rgba(239,68,68,.12);color:#fca5a5;}
   .modal-backdrop{position:fixed;inset:0;background:rgba(0,0,0,.72);display:none;align-items:center;justify-content:center;padding:16px;z-index:1000;}
   .modal-backdrop.open{display:flex;}
-  .modal{background:var(--card);border:1px solid var(--r3);border-radius:12px;max-width:440px;width:100%;padding:18px;box-shadow:0 12px 32px rgba(0,0,0,.55);}
+  .modal{background:var(--card);border:1px solid var(--r3);border-radius:12px;max-width:460px;width:100%;padding:18px;box-shadow:0 12px 32px rgba(0,0,0,.55);}
   .modal.info{border-color:#3b82f6;}
   .modal h2{margin:0 0 10px;font-size:1.05rem;color:#fca5a5;}
   .modal.info h2{color:#93c5fd;}
-  .modal p{margin:0 0 12px;font-size:.9rem;line-height:1.45;color:var(--fg);}
-  .modal-meta{background:#121417;border:1px solid var(--border);border-radius:8px;padding:10px 12px;margin-bottom:14px;font-size:.85rem;max-height:200px;overflow-y:auto;}
-  .modal-meta div{display:flex;justify-content:space-between;gap:8px;margin:4px 0;}
+  .modal p{margin:0 0 12px;font-size:.88rem;line-height:1.45;color:var(--fg);}
+  .modal-meta{background:#121417;border:1px solid var(--border);border-radius:8px;padding:10px 12px;margin-bottom:14px;font-size:.84rem;max-height:220px;overflow-y:auto;}
+  .modal-meta .meta-row{display:flex;justify-content:space-between;align-items:center;gap:8px;margin:4px 0;}
+  .choice-list{display:flex;flex-direction:column;gap:8px;margin-bottom:12px;}
+  .choice-card{display:flex;align-items:flex-start;gap:10px;background:#121417;border:1px solid var(--border);border-radius:8px;padding:10px 12px;cursor:pointer;}
+  .choice-card.selected{border-color:#3b82f6;background:rgba(59,130,246,.08);}
+  .choice-card input{margin-top:3px;accent-color:#3b82f6;}
+  .choice-title{font-weight:600;font-size:.9rem;display:block;margin-bottom:2px;}
+  .choice-desc{font-size:.78rem;color:var(--muted);display:block;}
+  .check-row{display:flex;align-items:center;justify-content:space-between;gap:8px;padding:6px 4px;border-bottom:1px solid #1e232a;cursor:pointer;}
+  .check-row:last-child{border-bottom:0;}
+  .check-left{display:flex;align-items:center;gap:8px;min-width:0;}
+  .check-left input{accent-color:#3b82f6;cursor:pointer;}
   .modal-actions{display:flex;justify-content:flex-end;gap:10px;}
   .btn-danger{background:#7f1d1d;border-color:var(--r3);color:#fff;font-weight:600;}
   .btn-primary{background:#1d4ed8;border-color:#3b82f6;color:#fff;font-weight:600;}
@@ -59,7 +69,7 @@
       <button id="mode-swaps" onclick="setScoreMode('swaps')" title="1.00 pt per 100 dock swaps">Dock Swaps</button>
       <button id="mode-hybrid" onclick="setScoreMode('hybrid')" title="50% Filament + 50% Dock Swaps">Hybrid</button>
     </div>
-    <button onclick="downloadBackup()" title="Download JSON backup of all toolhead wear data">⬇ Backup</button>
+    <button onclick="openBackupModal()" title="Download JSON backup of all or selected toolheads">⬇ Backup</button>
     <button onclick="document.getElementById('restoreFile').click()" title="Restore toolhead wear data from a JSON backup">⬆ Restore</button>
     <input type="file" id="restoreFile" accept=".json,application/json" style="display:none" onchange="handleRestoreFile(event)">
     <button id="sbBtn" onclick="toggleSidebar()">Sidebar Link: ...</button>
@@ -69,14 +79,42 @@
 <div id="toast" class="toast"></div>
 <div id="grid" class="grid"></div>
 
+<div id="backupModal" class="modal-backdrop" onclick="if(event.target===this)closeBackupModal()">
+  <div class="modal info" role="dialog" aria-modal="true" aria-labelledby="backupTitle">
+    <h2 id="backupTitle">⬇ Backup Toolhead Wear</h2>
+    <p>Choose whether to export all docked toolheads at once or select individual toolheads to back up.</p>
+    <div class="choice-list">
+      <label id="choiceAllCard" class="choice-card selected" onclick="setBackupScope('all')">
+        <input type="radio" name="backupScope" id="scopeAll" value="all" checked onchange="setBackupScope('all')">
+        <span>
+          <span class="choice-title">All Toolheads</span>
+          <span class="choice-desc">Exports complete wear history for all toolheads and current score mode.</span>
+        </span>
+      </label>
+      <label id="choiceSelectCard" class="choice-card" onclick="setBackupScope('select')">
+        <input type="radio" name="backupScope" id="scopeSelect" value="select" onchange="setBackupScope('select')">
+        <span>
+          <span class="choice-title">Select Toolheads</span>
+          <span class="choice-desc">Pick one or more specific toolheads to export.</span>
+        </span>
+      </label>
+    </div>
+    <div class="modal-meta" id="backupToolList" style="display:none"></div>
+    <div class="modal-actions">
+      <button id="backupCancel" onclick="closeBackupModal()">Cancel</button>
+      <button id="backupConfirm" class="btn-primary" onclick="confirmBackup()">Download Backup</button>
+    </div>
+  </div>
+</div>
+
 <div id="resetModal" class="modal-backdrop" onclick="if(event.target===this)closeResetModal()">
   <div class="modal" role="dialog" aria-modal="true" aria-labelledby="modalTitle">
     <h2 id="modalTitle">⚠️ Warning: Reset Toolhead Wear?</h2>
     <p>This will permanently zero out the wear score, filament usage, and dock swap count recorded for this physical toolhead. Only continue if you replaced the nozzle or installed a new toolhead.</p>
     <div class="modal-meta">
-      <div><span class="muted">Toolhead Slot</span><strong id="mSlot">-</strong></div>
-      <div><span class="muted">Hardware ID</span><span id="mHwId" class="hw-id">-</span></div>
-      <div><span class="muted">Current Wear</span><strong id="mWear">-</strong></div>
+      <div class="meta-row"><span class="muted">Toolhead Slot</span><strong id="mSlot">-</strong></div>
+      <div class="meta-row"><span class="muted">Hardware ID</span><span id="mHwId" class="hw-id">-</span></div>
+      <div class="meta-row"><span class="muted">Current Wear</span><strong id="mWear">-</strong></div>
     </div>
     <div class="modal-actions">
       <button id="modalCancel" onclick="closeResetModal()">Cancel</button>
@@ -87,12 +125,12 @@
 
 <div id="restoreModal" class="modal-backdrop" onclick="if(event.target===this)closeRestoreModal()">
   <div class="modal info" role="dialog" aria-modal="true" aria-labelledby="restoreTitle">
-    <h2 id="restoreTitle">⬆ Restore Toolhead Wear Backup?</h2>
-    <p>This will overwrite current wear counters with the records in this backup file and match them to your docked toolhead hardware IDs.</p>
+    <h2 id="restoreTitle">⬆ Restore Toolhead Wear Backup</h2>
+    <p id="restoreNote">Select which toolhead record(s) from this backup to restore.</p>
     <div class="modal-meta" id="restoreMeta"></div>
     <div class="modal-actions">
       <button id="restoreCancel" onclick="closeRestoreModal()">Cancel</button>
-      <button id="restoreConfirm" class="btn-primary" onclick="confirmRestore()">Yes, Restore Backup</button>
+      <button id="restoreConfirm" class="btn-primary" onclick="confirmRestore()">Restore Backup</button>
     </div>
   </div>
 </div>
@@ -106,8 +144,10 @@ const MODE_HINTS={
   hybrid:"50% filament + 50% swaps"
 };
 let latestTools={};
+let latestFilamentLabels=["Empty","Empty","Empty","Empty"];
 let pendingResetIdx=null;
 let pendingRestoreData=null;
+let pendingRestoreItems=[];
 
 function showToast(msg,isErr=false){
   const el=document.getElementById("toast");
@@ -143,6 +183,7 @@ async function loadAll(){
     const d=latestTools[n]||{};
     const r=rankOf[i];
     const fInfo=fexist[i]?(ftypes[i]||"Loaded"):"Empty";
+    latestFilamentLabels[i]=fInfo;
     const hwId=String(d.hardware_id||"Unknown").replace(/[^A-Za-z0-9_-]/g,"");
     const c=document.createElement("div");
     c.className="card rank-"+r;
@@ -161,22 +202,77 @@ async function setScoreMode(mode){
   await loadAll();
 }
 
-async function downloadBackup(){
+function openBackupModal(){
+  const list=document.getElementById("backupToolList");
+  list.innerHTML="";
+  NAMES.forEach((n,i)=>{
+    const d=latestTools[n]||{};
+    const hwId=String(d.hardware_id||"Unknown").replace(/[^A-Za-z0-9_-]/g,"");
+    const meters=(Number(d.filament_mm||0)/1000).toFixed(1);
+    const swaps=Number(d.switch_count||0);
+    const row=document.createElement("label");
+    row.className="check-row";
+    row.innerHTML=`<span class="check-left">
+        <input type="checkbox" class="bk-tool-cb" value="${i}" onchange="updateBackupBtn()">
+        <span><strong>T${i} (${latestFilamentLabels[i]})</strong><br><span class="hw-id">${hwId}</span></span>
+      </span>
+      <span class="sub-note">${meters} m / ${swaps} swaps</span>`;
+    list.appendChild(row);
+  });
+  setBackupScope("all");
+  document.getElementById("backupModal").classList.add("open");
+  document.getElementById("backupConfirm").focus();
+}
+
+function setBackupScope(scope){
+  const isAll=scope==="all";
+  document.getElementById("scopeAll").checked=isAll;
+  document.getElementById("scopeSelect").checked=!isAll;
+  document.getElementById("choiceAllCard").classList.toggle("selected",isAll);
+  document.getElementById("choiceSelectCard").classList.toggle("selected",!isAll);
+  document.getElementById("backupToolList").style.display=isAll?"none":"block";
+  updateBackupBtn();
+}
+
+function updateBackupBtn(){
+  const isSelect=document.getElementById("scopeSelect").checked;
+  const checked=Array.from(document.querySelectorAll(".bk-tool-cb:checked"));
+  const btn=document.getElementById("backupConfirm");
+  btn.disabled=isSelect && checked.length===0;
+  btn.textContent=isSelect?`Download Selected (${checked.length})`:"Download All Backup";
+}
+
+function closeBackupModal(){
+  document.getElementById("backupModal").classList.remove("open");
+}
+
+async function confirmBackup(){
+  const isSelect=document.getElementById("scopeSelect").checked;
+  const checked=Array.from(document.querySelectorAll(".bk-tool-cb:checked")).map(el=>el.value);
+  if(isSelect && checked.length===0) return;
+  const btn=document.getElementById("backupConfirm");
+  btn.disabled=true;
   try{
-    const res=await fetch("/toolhead-wear/api/backup");
+    const url=isSelect?`/toolhead-wear/api/backup?tools=${checked.join(",")}`:"/toolhead-wear/api/backup";
+    const res=await fetch(url);
     if(!res.ok) throw new Error("Backup failed");
     const blob=await res.blob();
     const d=new Date().toISOString().slice(0,10);
+    const tag=isSelect?`-${checked.map(i=>"T"+i).join("-")}`:"";
+    const fname=`toolhead-wear-backup${tag}-${d}.json`;
     const a=document.createElement("a");
     a.href=URL.createObjectURL(blob);
-    a.download=`toolhead-wear-backup-${d}.json`;
+    a.download=fname;
     document.body.appendChild(a);
     a.click();
     a.remove();
     URL.revokeObjectURL(a.href);
-    showToast(`Downloaded backup: toolhead-wear-backup-${d}.json`);
+    closeBackupModal();
+    showToast(`Downloaded backup: ${fname}`);
   }catch(e){
     showToast("Failed to download backup.",true);
+  }finally{
+    updateBackupBtn();
   }
 }
 
@@ -193,23 +289,67 @@ function handleRestoreFile(ev){
         return;
       }
       pendingRestoreData=data;
+      pendingRestoreItems=[];
+      const hwObj=(data.hardware && typeof data.hardware==="object")?data.hardware:{};
+      const toolsObj=(data.tools && typeof data.tools==="object")?data.tools:{};
+      const slotHwObj=(data.slot_hardware && typeof data.slot_hardware==="object")?data.slot_hardware:{};
+
+      if(Object.keys(hwObj).length>0){
+        Object.entries(hwObj).forEach(([hw,rec])=>{
+          if(rec && typeof rec==="object"){
+            const slotName=rec.last_slot || Object.keys(slotHwObj).find(k=>slotHwObj[k]===hw) || "";
+            const slotIdx=NAMES.indexOf(slotName);
+            pendingRestoreItems.push({
+              kind:"hw",
+              hw,
+              slot:slotIdx>=0?slotName:null,
+              label:slotIdx>=0?`T${slotIdx} (${hw})`:hw,
+              rec
+            });
+          }
+        });
+      }else{
+        NAMES.forEach((t,i)=>{
+          if(toolsObj[t] && typeof toolsObj[t]==="object"){
+            pendingRestoreItems.push({
+              kind:"slot",
+              hw:null,
+              slot:t,
+              label:`T${i}`,
+              rec:toolsObj[t]
+            });
+          }
+        });
+      }
+
+      if(pendingRestoreItems.length===0){
+        showToast("No toolhead records found in backup file.",true);
+        return;
+      }
+
       const meta=document.getElementById("restoreMeta");
       meta.innerHTML="";
-      const addRow=(label,val,mono=false)=>{
-        const row=document.createElement("div");
-        const k=document.createElement("span"); k.className="muted"; k.textContent=label;
-        const v=document.createElement(mono?"span":"strong"); if(mono) v.className="hw-id"; v.textContent=val;
-        row.appendChild(k); row.appendChild(v); meta.appendChild(row);
-      };
       const ts=data.exported_at||data.updated_at;
-      addRow("Backup Date",ts?new Date(ts*1000).toLocaleString():"Unknown");
-      const hwEntries=data.hardware && typeof data.hardware==="object"?Object.entries(data.hardware):[];
-      addRow("Tracked Toolheads",String(hwEntries.length||Object.keys(data.tools||{}).length));
-      hwEntries.forEach(([id,rec])=>{
-        const m=(Number((rec||{}).filament_mm||0)/1000).toFixed(1);
-        const sw=Number((rec||{}).switch_count||0);
-        addRow(id,`${m} m / ${sw} swaps`,true);
+      const isPartialFile=String(data.scope||"").toLowerCase()==="partial";
+      const headerRow=document.createElement("div");
+      headerRow.className="meta-row";
+      headerRow.innerHTML=`<span class="muted">Backup (${isPartialFile?"Selected":"Full"})</span><strong>${ts?new Date(ts*1000).toLocaleString():"Unknown date"}</strong>`;
+      meta.appendChild(headerRow);
+
+      pendingRestoreItems.forEach((item,idx)=>{
+        const m=(Number(item.rec.filament_mm||0)/1000).toFixed(1);
+        const sw=Number(item.rec.switch_count||0);
+        const row=document.createElement("label");
+        row.className="check-row";
+        row.innerHTML=`<span class="check-left">
+            <input type="checkbox" class="rs-item-cb" value="${idx}" checked onchange="updateRestoreState()">
+            <span class="hw-id">${item.label}</span>
+          </span>
+          <span class="sub-note">${m} m / ${sw} swaps</span>`;
+        meta.appendChild(row);
       });
+
+      updateRestoreState();
       document.getElementById("restoreModal").classList.add("open");
       document.getElementById("restoreCancel").focus();
     }catch(e){
@@ -219,30 +359,68 @@ function handleRestoreFile(ev){
   reader.readAsText(file);
 }
 
+function updateRestoreState(){
+  const checked=Array.from(document.querySelectorAll(".rs-item-cb:checked"));
+  const btn=document.getElementById("restoreConfirm");
+  const note=document.getElementById("restoreNote");
+  const isPartialFile=pendingRestoreData && String(pendingRestoreData.scope||"").toLowerCase()==="partial";
+  const allChecked=checked.length===pendingRestoreItems.length;
+  btn.disabled=checked.length===0;
+  btn.textContent=allChecked && !isPartialFile?"Restore All":`Restore Selected (${checked.length})`;
+  if(allChecked && !isPartialFile){
+    note.textContent="This will overwrite all toolhead wear counters with the full backup and match them to your docked hardware IDs.";
+  }else{
+    note.textContent="Only the checked toolhead(s) will be updated by matching STM32 Hardware ID. Unchecked toolheads will keep their current wear data.";
+  }
+}
+
 function closeRestoreModal(){
   pendingRestoreData=null;
+  pendingRestoreItems=[];
   document.getElementById("restoreModal").classList.remove("open");
 }
 
 async function confirmRestore(){
   if(!pendingRestoreData) return;
+  const checkedIdxs=Array.from(document.querySelectorAll(".rs-item-cb:checked")).map(el=>Number(el.value));
+  if(checkedIdxs.length===0) return;
+  const isPartialFile=String(pendingRestoreData.scope||"").toLowerCase()==="partial";
+  const isMerge=isPartialFile || checkedIdxs.length < pendingRestoreItems.length;
+
+  const payload={
+    score_mode:pendingRestoreData.score_mode,
+    merge:isMerge,
+    scope:isMerge?"partial":"all",
+    hardware:{},
+    tools:{}
+  };
+  checkedIdxs.forEach(idx=>{
+    const item=pendingRestoreItems[idx];
+    if(!item) return;
+    if(item.kind==="hw" && item.hw){
+      payload.hardware[item.hw]=item.rec;
+    }
+    if(item.slot){
+      payload.tools[item.slot]=item.rec;
+    }
+  });
+
   const btn=document.getElementById("restoreConfirm");
   btn.disabled=true;
   try{
     const res=await fetch("/toolhead-wear/api/restore",{
       method:"POST",
       headers:{"Content-Type":"application/json"},
-      body:JSON.stringify(pendingRestoreData)
+      body:JSON.stringify(payload)
     });
     const out=await res.json();
     if(!res.ok) throw new Error(out.error||"Restore failed");
     closeRestoreModal();
     await loadAll();
-    showToast(`Restored ${out.restored_hardware_count||0} hardware toolhead record(s).`);
+    showToast(`Restored ${out.restored_hardware_count||checkedIdxs.length} toolhead record(s).`);
   }catch(e){
     showToast("Restore failed: "+(e.message||"invalid file"),true);
-  }finally{
-    btn.disabled=false;
+    updateRestoreState();
   }
 }
 
@@ -278,6 +456,7 @@ async function confirmResetTool(){
 
 document.addEventListener("keydown",e=>{
   if(e.key==="Escape"){
+    if(document.getElementById("backupModal").classList.contains("open")) closeBackupModal();
     if(document.getElementById("resetModal").classList.contains("open")) closeResetModal();
     if(document.getElementById("restoreModal").classList.contains("open")) closeRestoreModal();
   }

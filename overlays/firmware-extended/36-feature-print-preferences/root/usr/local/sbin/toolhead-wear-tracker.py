@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from urllib.parse import parse_qs, urlparse
 import json, os, re, signal, subprocess, sys, threading, time, urllib.request
 
 MOONRAKER = "http://127.0.0.1:7125"
@@ -320,15 +321,57 @@ class Handler(BaseHTTPRequestHandler):
         self.end_headers()
         self.wfile.write(b)
     def do_GET(self):
-        if self.path.startswith("/api/sidebar"):
+        parsed = urlparse(self.path)
+        path = parsed.path
+        qs = parse_qs(parsed.query)
+        if path.startswith("/api/sidebar"):
             return self._send(200, {"sidebar": os.path.exists(SIDEBAR_FILE) and os.path.exists(SIDEBAR_CONF_DST)})
-        if self.path.startswith("/api/backup"):
+        if path.startswith("/api/backup"):
+            sel_indices = []
+            if "tools" in qs:
+                for raw in qs["tools"]:
+                    for part in raw.split(","):
+                        part = part.strip()
+                        if part.isdigit() and 0 <= int(part) < 4 and int(part) not in sel_indices:
+                            sel_indices.append(int(part))
+                sel_indices.sort()
+                if not sel_indices:
+                    return self._send(400, {"error": "no valid toolheads selected"})
             with LOCK:
-                snap = json.loads(json.dumps(STATE))
-            snap["backup_format"] = "snapmaker-u1-toolhead-wear-v1"
-            snap["exported_at"] = int(time.time())
-            return self._send(200, snap, {"Content-Disposition": 'attachment; filename="toolhead-wear-backup.json"'})
-        if not self.path.startswith("/api/status"): return self._send(404, {"error": "not found"})
+                full = json.loads(json.dumps(STATE))
+            if sel_indices:
+                sel_tools = [TOOLS[i] for i in sel_indices]
+                sel_hw = {}
+                sel_slot_hw = {}
+                sel_tool_map = {}
+                for t in sel_tools:
+                    sel_tool_map[t] = full["tools"].get(t) or blank_tool()
+                    hw = (full.get("slot_hardware") or {}).get(t)
+                    if hw:
+                        sel_slot_hw[t] = hw
+                        if hw in (full.get("hardware") or {}):
+                            sel_hw[hw] = full["hardware"][hw]
+                snap = {
+                    "version": full.get("version", 3),
+                    "backup_format": "snapmaker-u1-toolhead-wear-v1",
+                    "scope": "partial",
+                    "selected_slots": sel_tools,
+                    "score_mode": full.get("score_mode", "filament"),
+                    "exported_at": int(time.time()),
+                    "hardware": sel_hw,
+                    "tools": sel_tool_map,
+                    "slot_hardware": sel_slot_hw,
+                }
+                tag = "-".join(f"T{i}" for i in sel_indices)
+                fname = f"toolhead-wear-backup-{tag}.json"
+            else:
+                snap = full
+                snap["backup_format"] = "snapmaker-u1-toolhead-wear-v1"
+                snap["scope"] = "all"
+                snap["exported_at"] = int(time.time())
+                fname = "toolhead-wear-backup.json"
+            return self._send(200, snap, {"Content-Disposition": f'attachment; filename="{fname}"'})
+        if not path.startswith("/api/status"): return self._send(404, {"error": "not found"})
         with LOCK:
             out = json.loads(json.dumps(STATE))
         mode = out.get("score_mode") if out.get("score_mode") in VALID_MODES else "filament"
@@ -390,29 +433,52 @@ class Handler(BaseHTTPRequestHandler):
             tools_in = body.get("tools")
             if not isinstance(hw_in, dict) and not isinstance(tools_in, dict):
                 return self._send(400, {"error": "invalid backup file"})
+            merge_mode = bool(body.get("merge")) or str(body.get("scope") or "").lower() == "partial"
             new_hw = {}
             if isinstance(hw_in, dict):
                 for hw, rec in hw_in.items():
                     if isinstance(rec, dict) and re.match(r"^[A-Za-z0-9_-]{4,64}$", str(hw)):
                         new_hw[str(hw).upper()] = _clean_rec(rec, include_slot=True)
-            new_tools = {t: blank_tool() for t in TOOLS}
+            new_tools = {}
             if isinstance(tools_in, dict):
                 for t in TOOLS:
                     if isinstance(tools_in.get(t), dict):
                         new_tools[t] = _clean_rec(tools_in[t])
+            if not new_hw and not new_tools:
+                return self._send(400, {"error": "no toolhead records selected"})
             hw_map = detect_hardware_map()
             with LOCK:
-                if body.get("score_mode") in VALID_MODES:
-                    STATE["score_mode"] = body["score_mode"]
+                sync_sw(STATE)
                 STATE["seeded_from_history"] = True
-                STATE["hardware"] = new_hw
-                STATE["tools"] = new_tools
-                STATE["slot_hardware"] = {}
-                bind_hardware(STATE, hw_map)
+                if merge_mode:
+                    for hw, rec in new_hw.items():
+                        if not rec.get("last_slot") and hw in STATE["hardware"] and STATE["hardware"][hw].get("last_slot"):
+                            rec["last_slot"] = STATE["hardware"][hw]["last_slot"]
+                        STATE["hardware"][hw] = rec
+                    if not new_hw:
+                        for t, rec in new_tools.items():
+                            cur_hw = hw_map.get(t) or STATE.get("slot_hardware", {}).get(t)
+                            if cur_hw:
+                                rec["last_slot"] = t
+                                STATE["hardware"][cur_hw] = rec
+                            else:
+                                STATE["tools"][t] = rec
+                    bind_hardware(STATE, hw_map)
+                    restored_count = len(new_hw) if new_hw else len(new_tools)
+                else:
+                    if body.get("score_mode") in VALID_MODES:
+                        STATE["score_mode"] = body["score_mode"]
+                    full_tools = {t: blank_tool() for t in TOOLS}
+                    full_tools.update(new_tools)
+                    STATE["hardware"] = new_hw
+                    STATE["tools"] = full_tools
+                    STATE["slot_hardware"] = {}
+                    bind_hardware(STATE, hw_map)
+                    restored_count = len(new_hw) if new_hw else len(new_tools)
                 rebaseline_sw(STATE)
                 STATE["updated_at"] = int(time.time())
                 save_json(WEAR_FILE, STATE)
-            return self._send(200, {"ok": True, "restored_hardware_count": len(new_hw)})
+            return self._send(200, {"ok": True, "merge": merge_mode, "restored_hardware_count": restored_count})
         self._send(400, {"error": "bad request"})
 
 def main():

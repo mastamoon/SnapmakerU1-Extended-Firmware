@@ -29,7 +29,7 @@
         return { sidebar: Boolean(raw.sidebar), card: Boolean(raw.card) };
       }
     } catch (_e) {}
-    return { sidebar: true, card: true };
+    return { sidebar: false, card: false };
   }
 
   function saveUiPrefs(prefs) {
@@ -647,6 +647,19 @@
     refreshCardData();
   }
 
+  function findSettingsColumns(dialog) {
+    const rows = Array.from(dialog.querySelectorAll('.row'));
+    for (const row of rows) {
+      const cols = Array.from(row.children).filter(
+        el => el.className && /\bcol-/.test(el.className) && (el.querySelector('.v-card, .v-sheet') || el.querySelector('input[type="checkbox"]'))
+      );
+      if (cols.length >= 1 && cols.some(c => c.querySelector('input[type="checkbox"]'))) {
+        return cols;
+      }
+    }
+    return [];
+  }
+
   function injectInterfaceSettingsOption() {
     const dialog = document.querySelector('.v-dialog--active');
     if (!dialog) return;
@@ -670,10 +683,8 @@
       });
     }
 
-    const listCols = Array.from(dialog.querySelectorAll('.col-12.col-md-6, .col-md-6')).filter(
-      el => el.querySelector('input[type="checkbox"]')
-    );
-    if (listCols.length < 2) return;
+    const listCols = findSettingsColumns(dialog);
+    if (!listCols.length) return;
 
     const pos = getSavedPos();
     const targetCol = listCols[Math.min(Number(pos.col) || 0, listCols.length - 1)];
@@ -705,44 +716,44 @@
           e.dataTransfer.setData('text/plain', SETTINGS_ITEM_ID);
         }
       });
-
-      listCols.forEach((colEl, cIdx) => {
-        if (colEl.dataset.thwSetDrop === '1') return;
-        colEl.dataset.thwSetDrop = '1';
-        colEl.addEventListener('dragover', e => {
-          e.preventDefault();
-        });
-        colEl.addEventListener('drop', e => {
-          e.preventDefault();
-          const box = colEl.querySelector('.v-card, .v-sheet') || colEl;
-          const rows = Array.from(box.children).filter(r => r.id !== SETTINGS_ITEM_ID);
-          let beforeRow = null;
-          let newPos = { col: cIdx, mode: 'bottom', target: '' };
-          for (let i = 0; i < rows.length; i++) {
-            const rect = rows[i].getBoundingClientRect();
-            if (e.clientY < rect.top + rect.height / 2) {
-              beforeRow = rows[i];
-              const label = rows[i].textContent.trim().split('\n')[0].trim();
-              newPos = i === 0
-                ? { col: cIdx, mode: 'top', target: label }
-                : { col: cIdx, mode: 'before', target: label };
-              break;
-            }
-          }
-          if (!beforeRow && rows.length > 0) {
-            const lastLabel = rows[rows.length - 1].textContent.trim().split('\n')[0].trim();
-            newPos = { col: cIdx, mode: 'after', target: lastLabel };
-          }
-          if (beforeRow) box.insertBefore(item, beforeRow);
-          else box.appendChild(item);
-          savePos(newPos);
-          placeCardInColumns(getDashboardColumns());
-        });
-      });
     } else {
       const cb = item.querySelector('input[type="checkbox"]');
       if (cb && cb.checked !== uiPrefs.card) cb.checked = uiPrefs.card;
     }
+
+    listCols.forEach((colEl, cIdx) => {
+      if (colEl.dataset.thwSetDrop === '1') return;
+      colEl.dataset.thwSetDrop = '1';
+      colEl.addEventListener('dragover', e => {
+        e.preventDefault();
+      });
+      colEl.addEventListener('drop', e => {
+        e.preventDefault();
+        const box = colEl.querySelector('.v-card, .v-sheet') || colEl;
+        const rows = Array.from(box.children).filter(r => r.id !== SETTINGS_ITEM_ID);
+        let beforeRow = null;
+        let newPos = { col: cIdx, mode: 'bottom', target: '' };
+        for (let i = 0; i < rows.length; i++) {
+          const rect = rows[i].getBoundingClientRect();
+          if (e.clientY < rect.top + rect.height / 2) {
+            beforeRow = rows[i];
+            const label = rows[i].textContent.trim().split('\n')[0].trim();
+            newPos = i === 0
+              ? { col: cIdx, mode: 'top', target: label }
+              : { col: cIdx, mode: 'before', target: label };
+            break;
+          }
+        }
+        if (!beforeRow && rows.length > 0) {
+          const lastLabel = rows[rows.length - 1].textContent.trim().split('\n')[0].trim();
+          newPos = { col: cIdx, mode: 'after', target: lastLabel };
+        }
+        if (beforeRow) box.insertBefore(item, beforeRow);
+        else box.appendChild(item);
+        savePos(newPos);
+        placeCardInColumns(getDashboardColumns());
+      });
+    });
 
     if (item.parentElement !== listBox) {
       if (pos.mode === 'top' && listBox.firstChild) {

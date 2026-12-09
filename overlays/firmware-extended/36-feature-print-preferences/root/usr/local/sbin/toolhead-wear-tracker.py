@@ -63,8 +63,8 @@ def sync_ui_conf(sidebar_en=None, card_en=None, reload_web=True):
         _set_flag(CARD_FILE, bool(card_en))
     sb_active = os.path.exists(SIDEBAR_FILE)
     cd_active = os.path.exists(CARD_FILE)
-    any_active = sb_active or cd_active
-    if any_active:
+    feature_active = os.path.exists(FLAG_FILE) or sb_active or cd_active
+    if feature_active:
         if os.path.exists(SIDEBAR_CONF_SRC):
             os.makedirs(os.path.dirname(SIDEBAR_CONF_DST), exist_ok=True)
             with open(SIDEBAR_CONF_SRC, "rb") as rf, open(SIDEBAR_CONF_DST, "wb") as wf:
@@ -339,10 +339,9 @@ class Handler(BaseHTTPRequestHandler):
         path = parsed.path
         qs = parse_qs(parsed.query)
         if path.startswith("/api/sidebar") or path.startswith("/api/ui"):
-            has_conf = os.path.exists(SIDEBAR_CONF_DST)
             return self._send(200, {
-                "sidebar": os.path.exists(SIDEBAR_FILE) and has_conf,
-                "card": os.path.exists(CARD_FILE) and has_conf,
+                "sidebar": os.path.exists(SIDEBAR_FILE),
+                "card": os.path.exists(CARD_FILE),
             })
         if path.startswith("/api/backup"):
             sel_indices = []
@@ -420,7 +419,7 @@ class Handler(BaseHTTPRequestHandler):
             return self._send(200, {"score_mode": mode})
         if self.path.startswith("/api/sidebar") or self.path.startswith("/api/ui"):
             sb = bool(body["sidebar"]) if "sidebar" in body else (bool(body["enabled"]) if "enabled" in body else None)
-            cd = bool(body["card"]) if "card" in body else None
+            cd = bool(body["card"]) if "card" in body else (bool(body["enabled"]) if "enabled" in body and "sidebar" not in body else None)
             res = sync_ui_conf(sidebar_en=sb, card_en=cd)
             return self._send(200, res)
         if self.path.startswith("/api/toggle"):
@@ -428,6 +427,7 @@ class Handler(BaseHTTPRequestHandler):
             if en:
                 os.makedirs(os.path.dirname(FLAG_FILE), exist_ok=True)
                 open(FLAG_FILE, "a").close()
+                sync_ui_conf()
             elif os.path.exists(FLAG_FILE):
                 os.remove(FLAG_FILE)
                 sync_ui_conf(sidebar_en=False, card_en=False)

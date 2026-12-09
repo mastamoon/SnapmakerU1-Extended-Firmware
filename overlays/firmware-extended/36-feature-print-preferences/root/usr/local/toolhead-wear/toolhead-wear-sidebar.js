@@ -645,39 +645,30 @@
     return n;
   }
 
-  function findSettingsColumns(dialog, resetBtn) {
-    const rows = Array.from(dialog.querySelectorAll('.row'));
-    for (const row of rows) {
-      const cols = Array.from(row.children).filter(
-        el => el.className && /\bcol-/.test(el.className) && (!resetBtn || !el.contains(resetBtn)) && countWidgetMatches(el) >= 1
-      );
-      if (cols.length >= 1) return cols;
-    }
-    const lists = Array.from(dialog.querySelectorAll('.v-list, .v-card, .v-sheet')).filter(
-      el => (!resetBtn || !el.contains(resetBtn)) && countWidgetMatches(el) >= 2
-    );
-    const deepest = lists.filter(el => !lists.some(other => other !== el && el.contains(other)));
-    return deepest.slice(0, 1);
+  function findDashboardWidgetLists(dialog) {
+    const lists = Array.from(dialog.querySelectorAll('.v-list')).filter(el => {
+      if (el.getClientRects().length === 0) return false;
+      const upper = (el.textContent || '').toUpperCase();
+      if (upper.includes('GENERAL') || upper.includes('HEIGHTMAP') || upper.includes('NAVIGATION')) {
+        return false;
+      }
+      return KNOWN_WIDGETS.some(w => upper.includes(w));
+    });
+    return lists.filter(el => !lists.some(other => other !== el && el.contains(other)));
   }
 
-  function getNativeListItems(colEl) {
-    const vItems = Array.from(colEl.querySelectorAll('.v-list-item')).filter(
+  function getNativeListItems(listEl) {
+    return Array.from(listEl.querySelectorAll('.v-list-item')).filter(
       el => el.id !== SETTINGS_ITEM_ID && !el.closest('#' + SETTINGS_ITEM_ID) && countWidgetMatches(el) === 1
     );
-    if (vItems.length > 0) return vItems;
-
-    const candidates = Array.from(colEl.querySelectorAll('div, li')).filter(
-      el => el.id !== SETTINGS_ITEM_ID && !el.closest('#' + SETTINGS_ITEM_ID) && el.querySelectorAll('svg').length >= 2 && countWidgetMatches(el) === 1
-    );
-    return candidates.filter(el => !candidates.some(other => other !== el && other.contains(el)));
   }
 
-  function findColumnListContainer(colEl) {
-    const items = getNativeListItems(colEl);
+  function findColumnListContainer(listEl) {
+    const items = getNativeListItems(listEl);
     if (items.length > 0 && items[0].parentElement) {
       return items[0].parentElement;
     }
-    return colEl.querySelector('.v-list, .v-card, .v-sheet') || colEl;
+    return listEl;
   }
 
   function getSettingsRowLabel(rowEl) {
@@ -701,7 +692,7 @@
     const iconWrap = chkSvg.closest('.v-icon') || chkSvg.parentElement;
     if (iconWrap) {
       iconWrap.classList.toggle('primary--text', Boolean(checked));
-      iconWrap.style.color = checked ? '#2196f3' : 'rgba(255,255,255,0.7)';
+      iconWrap.style.color = checked ? '#2196f3' : '';
     }
   }
 
@@ -810,16 +801,19 @@
       });
     }
 
-    const listCols = findSettingsColumns(dialog, resetBtn);
-    if (!listCols.length) return;
+    const widgetLists = findDashboardWidgetLists(dialog);
+    if (!widgetLists.length) return;
 
-    const allRows = getNativeListItems(dialog);
-    const draggableTemplate = allRows.find(r => r.querySelectorAll('svg').length >= 3) || allRows[0];
+    const allRows = widgetLists.flatMap(l => getNativeListItems(l));
+    const draggableTemplate =
+      allRows.find(r => r.querySelectorAll('svg').length >= 3 && r.querySelector('.primary--text')) ||
+      allRows.find(r => r.querySelectorAll('svg').length >= 3) ||
+      allRows[0];
     if (!draggableTemplate) return;
 
     const pos = getSavedPos();
-    const targetCol = listCols[Math.max(0, Math.min(Number(pos.col) || 0, listCols.length - 1))];
-    const listBox = findColumnListContainer(targetCol);
+    const targetList = widgetLists[Math.max(0, Math.min(Number(pos.col) || 0, widgetLists.length - 1))];
+    const listBox = findColumnListContainer(targetList);
 
     let item = document.getElementById(SETTINGS_ITEM_ID);
     if (!item) {
@@ -829,20 +823,20 @@
       syncClonedCheckboxVisual(item, uiPrefs.card);
     }
 
-    listCols.forEach((colEl, cIdx) => {
-      if (colEl.dataset.thwSetDrop === '1') return;
-      colEl.dataset.thwSetDrop = '1';
+    widgetLists.forEach((listEl, cIdx) => {
+      if (listEl.dataset.thwSetDrop === '1') return;
+      listEl.dataset.thwSetDrop = '1';
 
-      colEl.addEventListener('dragover', e => {
+      listEl.addEventListener('dragover', e => {
         if (!isDraggingSetting) return;
         e.preventDefault();
-        const box = findColumnListContainer(colEl);
+        const box = findColumnListContainer(listEl);
         const rows = Array.from(box.children).filter(
           r => r.id !== SETTINGS_ITEM_ID && r.id !== SETTINGS_DROP_ID && countWidgetMatches(r) >= 1
         );
         const line = ensureLineEl(SETTINGS_DROP_ID);
         let beforeRow = null;
-        const effectiveCol = listCols.length === 1 ? (getSavedPos().col || 0) : cIdx;
+        const effectiveCol = widgetLists.length === 1 ? (getSavedPos().col || 0) : cIdx;
         let newPos = { col: effectiveCol, mode: 'bottom', target: '' };
 
         for (let i = 0; i < rows.length; i++) {
@@ -868,7 +862,7 @@
         else box.appendChild(line);
       });
 
-      colEl.addEventListener('drop', e => {
+      listEl.addEventListener('drop', e => {
         if (!isDraggingSetting) return;
         e.preventDefault();
         removeElById(SETTINGS_DROP_ID);

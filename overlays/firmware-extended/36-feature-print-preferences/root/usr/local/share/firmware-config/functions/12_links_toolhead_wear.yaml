@@ -3,4 +3,6 @@ links:
     url: /toolhead-wear/
     icon: "⚖️"
     label: Toolhead Wear Tracker
-    condition: null
+    condition:
+      setting: toolhead_wear_enabled
+      value: enabled

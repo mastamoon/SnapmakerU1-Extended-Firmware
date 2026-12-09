@@ -98,7 +98,19 @@ def save_json(path, data):
     os.replace(tmp, path)
 
 def blank_tool():
-    return {"filament_mm": 0.0, "filament_g": 0.0, "active_print_seconds": 0.0, "heated_seconds": 0.0, "switch_count": 0, "error_count": 0}
+    return {"filament_mm": 0.0, "filament_g": 0.0, "switch_count": 0, "error_count": 0}
+
+def _clean_rec(src, include_slot=False):
+    rec = blank_tool()
+    for k in ("filament_mm", "filament_g"):
+        if k in src:
+            rec[k] = max(0.0, float(src[k] or 0.0))
+    for k in ("switch_count", "error_count"):
+        if k in src:
+            rec[k] = max(0, int(src[k] or 0))
+    if include_slot and isinstance(src.get("last_slot"), str):
+        rec["last_slot"] = src["last_slot"]
+    return rec
 
 def wear_score(d, mode="filament"):
     f_pts = float(d.get("filament_mm") or 0) / 100000.0
@@ -164,9 +176,8 @@ def bind_hardware(st, hw_map):
             continue
         prev_hw = st["slot_hardware"].get(t)
         if hw not in st["hardware"]:
-            if prev_hw is None and any(st["tools"][t].get(k, 0) for k in ("filament_mm", "active_print_seconds", "heated_seconds", "switch_count")):
-                rec = blank_tool()
-                rec.update(st["tools"][t])
+            if prev_hw is None and any(st["tools"][t].get(k, 0) for k in ("filament_mm", "switch_count")):
+                rec = _clean_rec(st["tools"][t])
             else:
                 rec = blank_tool()
             rec["last_slot"] = t
@@ -272,13 +283,11 @@ def load_state():
             st["seeded_from_history"] = bool(d.get("seeded_from_history"))
             for t in TOOLS:
                 if isinstance((d.get("tools") or {}).get(t), dict):
-                    st["tools"][t].update(d["tools"][t])
+                    st["tools"][t] = _clean_rec(d["tools"][t])
             if isinstance(d.get("hardware"), dict):
                 for hw, rec in d["hardware"].items():
                     if isinstance(rec, dict):
-                        base = blank_tool()
-                        base.update(rec)
-                        st["hardware"][hw] = base
+                        st["hardware"][hw] = _clean_rec(rec, include_slot=True)
             if isinstance(d.get("slot_hardware"), dict):
                 st["slot_hardware"].update(d["slot_hardware"])
             if isinstance(d.get("sw_baseline"), dict):
@@ -385,26 +394,12 @@ class Handler(BaseHTTPRequestHandler):
             if isinstance(hw_in, dict):
                 for hw, rec in hw_in.items():
                     if isinstance(rec, dict) and re.match(r"^[A-Za-z0-9_-]{4,64}$", str(hw)):
-                        base = blank_tool()
-                        for k in ("filament_mm", "filament_g", "active_print_seconds", "heated_seconds"):
-                            if k in rec:
-                                base[k] = max(0.0, float(rec[k] or 0.0))
-                        for k in ("switch_count", "error_count"):
-                            if k in rec:
-                                base[k] = max(0, int(rec[k] or 0))
-                        if isinstance(rec.get("last_slot"), str):
-                            base["last_slot"] = rec["last_slot"]
-                        new_hw[str(hw).upper()] = base
+                        new_hw[str(hw).upper()] = _clean_rec(rec, include_slot=True)
             new_tools = {t: blank_tool() for t in TOOLS}
             if isinstance(tools_in, dict):
                 for t in TOOLS:
                     if isinstance(tools_in.get(t), dict):
-                        for k in ("filament_mm", "filament_g", "active_print_seconds", "heated_seconds"):
-                            if k in tools_in[t]:
-                                new_tools[t][k] = max(0.0, float(tools_in[t][k] or 0.0))
-                        for k in ("switch_count", "error_count"):
-                            if k in tools_in[t]:
-                                new_tools[t][k] = max(0, int(tools_in[t][k] or 0))
+                        new_tools[t] = _clean_rec(tools_in[t])
             hw_map = detect_hardware_map()
             with LOCK:
                 if body.get("score_mode") in VALID_MODES:
@@ -429,10 +424,9 @@ def main():
     ThreadingHTTPServer.allow_reuse_address = True
     srv = ThreadingHTTPServer(("127.0.0.1", 9095), Handler)
     threading.Thread(target=srv.serve_forever, daemon=True).start()
-    last_e, t0, tsave, thw, dirty = {}, time.monotonic(), time.monotonic(), time.monotonic(), True
+    last_e, tsave, thw, dirty = {}, time.monotonic(), time.monotonic(), True
     while not STOP_EVENT.is_set():
         now = time.monotonic()
-        dt, t0 = max(0.0, min(now - t0, 10.0)), now
         if (now - thw) >= 10.0:
             thw = now
             hw_map = detect_hardware_map()
@@ -440,16 +434,11 @@ def main():
                 if bind_hardware(STATE, hw_map):
                     dirty = True
         try:
-            s = (get_json(f"{MOONRAKER}/printer/objects/query?print_stats&toolhead&{'&'.join(TOOLS)}").get("result") or {}).get("status") or {}
+            s = (get_json(f"{MOONRAKER}/printer/objects/query?print_stats&{'&'.join(TOOLS)}").get("result") or {}).get("status") or {}
             printing = (s.get("print_stats") or {}).get("state") == "printing"
-            act = (s.get("toolhead") or {}).get("extruder") or ""
             with LOCK:
                 for t in TOOLS:
                     es, e = s.get(t) or {}, STATE["tools"][t]
-                    if float(es.get("temperature") or 0.0) >= 150.0:
-                        e["heated_seconds"] = round(e["heated_seconds"] + dt, 2); dirty = True
-                    if printing and t == act:
-                        e["active_print_seconds"] = round(e["active_print_seconds"] + dt, 2); dirty = True
                     if es.get("position") is not None:
                         pos, prev = float(es["position"]), last_e.get(t)
                         last_e[t] = pos

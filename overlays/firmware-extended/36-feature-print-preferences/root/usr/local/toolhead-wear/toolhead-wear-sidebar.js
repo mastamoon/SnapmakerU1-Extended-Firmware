@@ -8,7 +8,7 @@
   const DROP_LINE_ID = 'thw-drop-line';
   const SETTINGS_ITEM_ID = 'thw-settings-item';
   const POS_KEY = 'thw_dash_pos_v1';
-  const HIDE_KEY = 'thw_dash_hidden_v1';
+  const PREFS_KEY = 'thw_ui_prefs_v1';
 
   const NAMES = ['extruder', 'extruder1', 'extruder2', 'extruder3'];
   const RANKS = ['Lowest', 'Low', 'Moderate', 'Highest'];
@@ -20,6 +20,56 @@
   let rafPending = false;
   let isDraggingCard = false;
   let pendingDrop = null;
+  let uiPrefs = loadUiPrefs();
+
+  function loadUiPrefs() {
+    try {
+      const raw = JSON.parse(localStorage.getItem(PREFS_KEY) || 'null');
+      if (raw && typeof raw === 'object') {
+        return { sidebar: Boolean(raw.sidebar), card: Boolean(raw.card) };
+      }
+    } catch (_e) {}
+    return { sidebar: true, card: true };
+  }
+
+  function saveUiPrefs(prefs) {
+    uiPrefs = { sidebar: Boolean(prefs.sidebar), card: Boolean(prefs.card) };
+    try {
+      localStorage.setItem(PREFS_KEY, JSON.stringify(uiPrefs));
+    } catch (_e) {}
+  }
+
+  async function syncUiPrefsFromServer() {
+    try {
+      const res = await fetch('/toolhead-wear/api/sidebar');
+      if (!res.ok) return;
+      const data = await res.json();
+      const next = {
+        sidebar: Boolean(data.sidebar),
+        card: Boolean(data.card)
+      };
+      const changed = next.sidebar !== uiPrefs.sidebar || next.card !== uiPrefs.card;
+      saveUiPrefs(next);
+      if (changed) scheduleTick();
+    } catch (_e) {}
+  }
+
+  async function updateServerUiFlag(patch) {
+    saveUiPrefs({ ...uiPrefs, ...patch });
+    scheduleTick();
+    try {
+      const res = await fetch('/toolhead-wear/api/sidebar', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(patch)
+      });
+      if (res.ok) {
+        const data = await res.json();
+        saveUiPrefs({ sidebar: Boolean(data.sidebar), card: Boolean(data.card) });
+        scheduleTick();
+      }
+    } catch (_e) {}
+  }
 
   function esc(s) {
     return String(s ?? '').replace(/[&<>"']/g, c => ({
@@ -38,21 +88,6 @@
   function savePos(pos) {
     try {
       localStorage.setItem(POS_KEY, JSON.stringify(pos));
-    } catch (_e) {}
-  }
-
-  function isCardHidden() {
-    try {
-      return localStorage.getItem(HIDE_KEY) === '1';
-    } catch (_e) {
-      return false;
-    }
-  }
-
-  function setCardHidden(hidden) {
-    try {
-      if (hidden) localStorage.setItem(HIDE_KEY, '1');
-      else localStorage.removeItem(HIDE_KEY);
     } catch (_e) {}
   }
 
@@ -292,7 +327,13 @@
   }
 
   function injectSidebarLink() {
-    if (document.getElementById(LINK_ID)) return;
+    const existing = document.getElementById(LINK_ID);
+    if (!uiPrefs.sidebar) {
+      if (existing) existing.remove();
+      return;
+    }
+    if (existing) return;
+
     const links = Array.from(document.querySelectorAll('.v-navigation-drawer a'));
     if (!links.length) return;
 
@@ -460,7 +501,7 @@
 
   async function refreshCardData() {
     const card = document.getElementById(CARD_ID);
-    if (!card || !isDashboardRoute() || isCardHidden()) return;
+    if (!card || !isDashboardRoute() || !uiPrefs.card) return;
 
     try {
       const [stRes, klRes] = await Promise.all([
@@ -527,7 +568,7 @@
 
   function injectDashboardCard() {
     const existing = document.getElementById(CARD_ID);
-    if (!isDashboardRoute() || isCardHidden()) {
+    if (!isDashboardRoute() || !uiPrefs.card) {
       if (existing) existing.remove();
       return;
     }
@@ -620,10 +661,9 @@
       resetBtn.addEventListener('click', () => {
         try {
           localStorage.removeItem(POS_KEY);
-          localStorage.removeItem(HIDE_KEY);
         } catch (_e) {}
+        updateServerUiFlag({ card: true });
         setTimeout(() => {
-          injectDashboardCard();
           const cb = document.querySelector(`#${SETTINGS_ITEM_ID} input[type="checkbox"]`);
           if (cb) cb.checked = true;
         }, 80);
@@ -651,13 +691,12 @@
           <svg viewBox="0 0 24 24"><path d="${ICON_PATH}"></path></svg>
           <span>Toolhead Wear</span>
         </span>
-        <input type="checkbox" ${isCardHidden() ? '' : 'checked'} aria-label="Show Toolhead Wear card">
+        <input type="checkbox" ${uiPrefs.card ? 'checked' : ''} aria-label="Show Toolhead Wear card">
       `;
 
       const cb = item.querySelector('input[type="checkbox"]');
       cb.addEventListener('change', () => {
-        setCardHidden(!cb.checked);
-        injectDashboardCard();
+        updateServerUiFlag({ card: cb.checked });
       });
 
       item.addEventListener('dragstart', e => {
@@ -700,6 +739,9 @@
           placeCardInColumns(getDashboardColumns());
         });
       });
+    } else {
+      const cb = item.querySelector('input[type="checkbox"]');
+      if (cb && cb.checked !== uiPrefs.card) cb.checked = uiPrefs.card;
     }
 
     if (item.parentElement !== listBox) {
@@ -730,9 +772,11 @@
   window.addEventListener('hashchange', scheduleTick);
   window.addEventListener('popstate', scheduleTick);
 
+  syncUiPrefsFromServer();
   setInterval(() => {
-    if (!document.hidden && isDashboardRoute()) {
-      refreshCardData();
+    if (!document.hidden) {
+      syncUiPrefsFromServer();
+      if (isDashboardRoute() && uiPrefs.card) refreshCardData();
     }
   }, 5000);
 

@@ -270,8 +270,13 @@ async function loadAll(){
   if(pick){
     const mStr=(Number(pick.d.filament_mm||0)/1000).toFixed(1);
     const swStr=Number(pick.d.switch_count||0);
-    const suffix=bestLoaded?"Lowest Wear":`Lowest Wear · No filament loaded`;
-    pickText.innerHTML=`Best Pick for Single-Color Print: <strong>T${pick.i} (${esc(pick.mat)})</strong> — ${esc(suffix)} (${pick.score.toFixed(2)} pts, ${mStr} m, ${swStr} swaps)`;
+    const rankLabel=RANKS[rankOf[pick.i]]||"Lowest Wear";
+    const skippedEmpty=bestLoaded && ranked[0] && ranked[0].i!==bestLoaded.i;
+    const lead=skippedEmpty?"Best Loaded Pick":"Best Pick for Single-Color Print";
+    const extra=skippedEmpty
+      ? ` · T${ranked[0].i} is empty at ${ranked[0].score.toFixed(2)} pts`
+      : (!bestLoaded?" · No filament loaded":"");
+    pickText.innerHTML=`${lead}: <strong>T${pick.i} (${esc(pick.mat)})</strong> — ${esc(rankLabel)} (${pick.score.toFixed(2)} pts, ${mStr} m, ${swStr} swaps${esc(extra)})`;
     pickHint.textContent=`Mode: ${MODE_HINTS[mode]||mode}`;
   }
 

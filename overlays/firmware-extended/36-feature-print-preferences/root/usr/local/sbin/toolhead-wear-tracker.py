@@ -21,6 +21,7 @@ DEFAULT_SLOT_PATHS = {
     "extruder3": "/dev/serial/by-path/platform-xhci-hcd.0.auto-usb-0:1.1:1.0",
 }
 MCU_TO_TOOL = {"e0": "extruder", "e1": "extruder1", "e2": "extruder2", "e3": "extruder3"}
+VALID_MODES = ("filament", "swaps", "hybrid")
 
 def _sync_mainsail_index(enabled):
     if not os.path.exists(MAINSAIL_INDEX):
@@ -70,7 +71,7 @@ WEAR_FILE = os.path.join(PDIR, "toolhead_wear.json")
 SW_FILE = os.path.join(PDIR, "extruder_switch_recorder.json")
 TOOLS = ["extruder", "extruder1", "extruder2", "extruder3"]
 LOCK = threading.Lock()
-STATE = {"version": 2, "seeded_from_history": False, "updated_at": None, "tools": {}, "hardware": {}, "slot_hardware": {}}
+STATE = {"version": 2, "score_mode": "filament", "seeded_from_history": False, "updated_at": None, "tools": {}, "hardware": {}, "slot_hardware": {}}
 RUNNING = True
 
 def on_sig(_s, _f):
@@ -91,8 +92,14 @@ def save_json(path, data):
 def blank_tool():
     return {"filament_mm": 0.0, "filament_g": 0.0, "active_print_seconds": 0.0, "heated_seconds": 0.0, "switch_count": 0, "error_count": 0}
 
-def wear_score(d):
-    return round(float(d.get("filament_mm") or 0)/100000.0, 3)
+def wear_score(d, mode="filament"):
+    f_pts = float(d.get("filament_mm") or 0) / 100000.0
+    s_pts = float(d.get("switch_count") or 0) / 100.0
+    if mode == "swaps":
+        return round(s_pts, 3)
+    if mode == "hybrid":
+        return round(0.5 * f_pts + 0.5 * s_pts, 3)
+    return round(f_pts, 3)
 
 def _get_slot_serial_paths():
     paths = dict(DEFAULT_SLOT_PATHS)
@@ -149,7 +156,6 @@ def bind_hardware(st, hw_map):
             continue
         prev_hw = st["slot_hardware"].get(t)
         if hw not in st["hardware"]:
-            # Migrate existing slot stats on first-ever bind; otherwise start fresh at 0
             if prev_hw is None and any(st["tools"][t].get(k, 0) for k in ("filament_mm", "active_print_seconds", "heated_seconds")):
                 rec = blank_tool()
                 rec.update(st["tools"][t])
@@ -165,7 +171,6 @@ def bind_hardware(st, hw_map):
         if prev_hw != hw:
             st["slot_hardware"][t] = hw
             changed = True
-        # Point active slot directly to the hardware record
         st["tools"][t] = st["hardware"][hw]
     return changed
 
@@ -190,6 +195,7 @@ def seed_history(st):
 def load_state():
     st = {
         "version": 2,
+        "score_mode": "filament",
         "seeded_from_history": False,
         "updated_at": None,
         "tools": {t: blank_tool() for t in TOOLS},
@@ -199,6 +205,8 @@ def load_state():
     if os.path.exists(WEAR_FILE):
         try:
             d = json.load(open(WEAR_FILE, "r", encoding="utf-8"))
+            if d.get("score_mode") in VALID_MODES:
+                st["score_mode"] = d["score_mode"]
             st["seeded_from_history"] = bool(d.get("seeded_from_history"))
             for t in TOOLS:
                 if isinstance((d.get("tools") or {}).get(t), dict):
@@ -249,14 +257,25 @@ class Handler(BaseHTTPRequestHandler):
         if not self.path.startswith("/api/status"): return self._send(404, {"error": "not found"})
         with LOCK:
             out = json.loads(json.dumps(STATE))
+        mode = out.get("score_mode") if out.get("score_mode") in VALID_MODES else "filament"
+        out["score_mode"] = mode
         for t in TOOLS:
-            out["tools"][t]["score"] = wear_score(out["tools"][t])
+            out["tools"][t]["score"] = wear_score(out["tools"][t], mode)
             out["tools"][t]["hardware_id"] = out.get("slot_hardware", {}).get(t)
         out["enabled"] = os.path.exists(FLAG_FILE)
         self._send(200, out)
     def do_POST(self):
         ln = int(self.headers.get("Content-Length") or 0)
         body = json.loads(self.rfile.read(ln) or b"{}")
+        if self.path.startswith("/api/mode"):
+            mode = str(body.get("mode") or "").strip().lower()
+            if mode not in VALID_MODES:
+                return self._send(400, {"error": "invalid mode"})
+            with LOCK:
+                STATE["score_mode"] = mode
+                STATE["updated_at"] = int(time.time())
+                save_json(WEAR_FILE, STATE)
+            return self._send(200, {"score_mode": mode})
         if self.path.startswith("/api/sidebar"):
             sb = bool(body.get("enabled"))
             sync_sidebar_conf(sb)

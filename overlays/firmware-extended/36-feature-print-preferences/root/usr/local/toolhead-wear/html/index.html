@@ -125,7 +125,7 @@
       <button onclick="openBackupModal()" title="Download JSON backup of all or selected toolheads">⬇ Backup</button>
       <button onclick="document.getElementById('restoreFile').click()" title="Restore toolhead wear data from a JSON backup">⬆ Restore</button>
       <input type="file" id="restoreFile" accept=".json,application/json" style="display:none" onchange="handleRestoreFile(event)">
-      <button id="sbBtn" onclick="toggleSidebar()">Sidebar Link: ...</button>
+      <button id="sbBtn" onclick="toggleSidebar()">UI Card & Link: ...</button>
       <button onclick="loadAll()">↻ Refresh</button>
     </div>
   </header>
@@ -238,7 +238,7 @@ async function loadAll(){
     if(el) el.classList.toggle("active",m===mode);
   });
   const sbBtn=document.getElementById("sbBtn");
-  if(sbBtn){sbBtn.textContent=sbRes.sidebar?"Sidebar Link: ON":"Sidebar Link: OFF";sbBtn.dataset.enabled=sbRes.sidebar?"1":"0";}
+  if(sbBtn){sbBtn.textContent=sbRes.sidebar?"UI Card & Link: ON":"UI Card & Link: OFF";sbBtn.dataset.enabled=sbRes.sidebar?"1":"0";}
 
   const ptc=((klRes.result||{}).status||{}).print_task_config||{};
   const ftypes=ptc.filament_type||[],fexist=ptc.filament_exist||[];

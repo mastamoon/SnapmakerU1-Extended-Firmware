@@ -1,12 +1,194 @@
 (() => {
+  if (window.__thwUiLoaded) return;
+  window.__thwUiLoaded = true;
+
   const LINK_ID = 'thw-sb-link';
-  // Material Design 'scale-balance' icon (24x24)
+  const CARD_ID = 'thw-dash-card';
+  const STYLE_ID = 'thw-dash-style';
+  const NAMES = ['extruder', 'extruder1', 'extruder2', 'extruder3'];
+  const RANKS = ['Lowest', 'Low', 'Moderate', 'Highest'];
   const ICON_PATH =
     'M12,3C10.73,3 9.6,3.8 9.18,5H3V7H4.95L2,14C1.53,16 3,17 5.5,17C8,17 9.56,16 9,14L6.05,7H9.17C9.5,7.85 10.15,8.5 11,8.83V19H2V21H22V19H13V8.82C13.85,8.5 14.5,7.85 14.82,7H17.95L15,14C14.53,16 16,17 18.5,17C21,17 22.56,16 22,14L19.05,7H21V5H14.83C14.4,3.8 13.27,3 12,3M12,5A1,1 0 0,1 13,6A1,1 0 0,1 12,7A1,1 0 0,1 11,6A1,1 0 0,1 12,5M5.5,10.25L7,14H4L5.5,10.25M18.5,10.25L20,14H17L18.5,10.25Z';
 
-  function inject() {
-    if (document.getElementById(LINK_ID)) return;
+  let pollTimer = null;
+  let rafPending = false;
 
+  function esc(s) {
+    return String(s ?? '').replace(/[&<>"']/g, c => ({
+      '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'
+    }[c]));
+  }
+
+  function injectStyles() {
+    if (document.getElementById(STYLE_ID)) return;
+    const st = document.createElement('style');
+    st.id = STYLE_ID;
+    st.textContent = `
+      #${CARD_ID} {
+        margin-bottom: 16px;
+        border-radius: 6px;
+        overflow: hidden;
+        border: 1px solid rgba(255,255,255,0.08);
+        color: #e6edf3;
+        font-family: inherit;
+      }
+      #${CARD_ID} .thw-hdr {
+        display: flex;
+        flex-wrap: wrap;
+        align-items: center;
+        justify-content: space-between;
+        gap: 8px;
+        padding: 10px 14px;
+        background: rgba(255,255,255,0.03);
+        border-bottom: 1px solid rgba(255,255,255,0.08);
+      }
+      #${CARD_ID} .thw-title {
+        display: inline-flex;
+        align-items: center;
+        gap: 8px;
+        font-size: 0.95rem;
+        font-weight: 600;
+        color: inherit;
+        text-decoration: none;
+      }
+      #${CARD_ID} .thw-title svg {
+        width: 19px;
+        height: 19px;
+        fill: currentColor;
+        opacity: 0.9;
+      }
+      #${CARD_ID} .thw-actions {
+        display: inline-flex;
+        align-items: center;
+        gap: 6px;
+        flex-wrap: wrap;
+      }
+      #${CARD_ID} .thw-modes {
+        display: inline-flex;
+        border: 1px solid rgba(255,255,255,0.12);
+        border-radius: 5px;
+        overflow: hidden;
+      }
+      #${CARD_ID} .thw-modes button {
+        background: transparent;
+        border: 0;
+        border-right: 1px solid rgba(255,255,255,0.1);
+        color: rgba(255,255,255,0.65);
+        font-size: 0.72rem;
+        padding: 3px 8px;
+        cursor: pointer;
+        line-height: 1.3;
+      }
+      #${CARD_ID} .thw-modes button:last-child { border-right: 0; }
+      #${CARD_ID} .thw-modes button.active {
+        background: rgba(255,255,255,0.14);
+        color: #fff;
+        font-weight: 600;
+      }
+      #${CARD_ID} .thw-open {
+        font-size: 0.74rem;
+        color: #93c5fd;
+        text-decoration: none;
+        padding: 3px 8px;
+        border-radius: 5px;
+        border: 1px solid rgba(147,197,253,0.28);
+        background: rgba(59,130,246,0.1);
+      }
+      #${CARD_ID} .thw-open:hover {
+        background: rgba(59,130,246,0.2);
+      }
+      #${CARD_ID} .thw-body {
+        padding: 12px 14px;
+        display: flex;
+        flex-direction: column;
+        gap: 9px;
+      }
+      #${CARD_ID} .thw-pick {
+        font-size: 0.8rem;
+        padding: 7px 10px;
+        border-radius: 6px;
+        background: rgba(34,197,94,0.11);
+        border: 1px solid rgba(34,197,94,0.3);
+        color: #d1fae5;
+      }
+      #${CARD_ID} .thw-rows {
+        display: flex;
+        flex-direction: column;
+        gap: 8px;
+      }
+      #${CARD_ID} .thw-row {
+        background: rgba(0,0,0,0.2);
+        border: 1px solid rgba(255,255,255,0.06);
+        border-radius: 6px;
+        padding: 7px 10px;
+      }
+      #${CARD_ID} .thw-row-top {
+        display: flex;
+        justify-content: space-between;
+        align-items: center;
+        gap: 8px;
+        font-size: 0.82rem;
+        margin-bottom: 5px;
+      }
+      #${CARD_ID} .thw-left {
+        display: inline-flex;
+        align-items: center;
+        gap: 7px;
+        min-width: 0;
+      }
+      #${CARD_ID} .thw-dot {
+        width: 8px;
+        height: 8px;
+        border-radius: 50%;
+        flex-shrink: 0;
+      }
+      #${CARD_ID} .thw-r0 { background: #22c55e; }
+      #${CARD_ID} .thw-r1 { background: #eab308; }
+      #${CARD_ID} .thw-r2 { background: #f97316; }
+      #${CARD_ID} .thw-r3 { background: #ef4444; }
+      #${CARD_ID} .thw-mat {
+        color: rgba(255,255,255,0.58);
+        font-size: 0.76rem;
+      }
+      #${CARD_ID} .thw-badge {
+        font-size: 0.65rem;
+        font-weight: 700;
+        text-transform: uppercase;
+        letter-spacing: 0.03em;
+        padding: 1px 6px;
+        border-radius: 999px;
+      }
+      #${CARD_ID} .thw-b0 { background: rgba(34,197,94,0.16); color: #4ade80; }
+      #${CARD_ID} .thw-b1 { background: rgba(234,179,8,0.16); color: #facc15; }
+      #${CARD_ID} .thw-b2 { background: rgba(249,115,22,0.16); color: #fb923c; }
+      #${CARD_ID} .thw-b3 { background: rgba(239,68,68,0.16); color: #f87171; }
+      #${CARD_ID} .thw-right {
+        display: inline-flex;
+        align-items: baseline;
+        gap: 8px;
+        font-size: 0.78rem;
+        white-space: nowrap;
+      }
+      #${CARD_ID} .thw-meta {
+        color: rgba(255,255,255,0.58);
+      }
+      #${CARD_ID} .thw-track {
+        height: 5px;
+        background: rgba(255,255,255,0.09);
+        border-radius: 999px;
+        overflow: hidden;
+      }
+      #${CARD_ID} .thw-fill {
+        height: 100%;
+        border-radius: 999px;
+        transition: width 0.25s ease;
+      }
+    `;
+    document.head.appendChild(st);
+  }
+
+  function injectSidebarLink() {
+    if (document.getElementById(LINK_ID)) return;
     const links = Array.from(document.querySelectorAll('.v-navigation-drawer a'));
     if (!links.length) return;
 
@@ -36,8 +218,182 @@
     anchor.parentElement.appendChild(item);
   }
 
-  const observer = new MutationObserver(inject);
+  function isDashboardRoute() {
+    const p = window.location.pathname || '/';
+    if (p !== '/' && p !== '/index.html') return false;
+    const h = window.location.hash || '';
+    return !h || h === '#' || h === '#/' || h.startsWith('#/?');
+  }
+
+  function findDashboardColumn() {
+    const main = document.querySelector('.v-main');
+    if (!main) return null;
+    const rows = Array.from(main.querySelectorAll('.row'));
+    for (const row of rows) {
+      const cols = Array.from(row.children).filter(
+        el => el.className && /\bcol-/.test(el.className) && el.querySelector('.v-card')
+      );
+      if (cols.length >= 2) {
+        cols.sort((a, b) => a.offsetHeight - b.offsetHeight);
+        return cols[0];
+      }
+    }
+    const singleCol = main.querySelector('.row > [class*="col-"]');
+    return singleCol && singleCol.querySelector('.v-card') ? singleCol : null;
+  }
+
+  async function setMode(mode) {
+    try {
+      await fetch('/toolhead-wear/api/mode', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ mode })
+      });
+      await refreshCardData();
+    } catch (_e) {}
+  }
+
+  async function refreshCardData() {
+    const card = document.getElementById(CARD_ID);
+    if (!card || !isDashboardRoute()) return;
+
+    try {
+      const [stRes, klRes] = await Promise.all([
+        fetch('/toolhead-wear/api/status').then(r => r.json()),
+        fetch('/printer/objects/query?print_task_config').then(r => r.json()).catch(() => ({}))
+      ]);
+
+      const tools = stRes.tools || {};
+      const mode = stRes.score_mode || 'filament';
+      card.querySelectorAll('.thw-modes button').forEach(btn => {
+        btn.classList.toggle('active', btn.dataset.mode === mode);
+      });
+
+      const ptc = ((klRes.result || {}).status || {}).print_task_config || {};
+      const ftypes = ptc.filament_type || [];
+      const fexist = ptc.filament_exist || [];
+
+      const items = NAMES.map((n, i) => {
+        const d = tools[n] || {};
+        const mat = fexist[i] ? (ftypes[i] || 'Loaded') : 'Empty';
+        return { i, d, mat, score: Number(d.score || 0) };
+      });
+
+      const ranked = [...items].sort((a, b) => a.score - b.score || a.i - b.i);
+      const rankOf = {};
+      ranked.forEach((it, r) => { rankOf[it.i] = r; });
+      const maxScore = ranked.reduce((mx, it) => Math.max(mx, it.score), 0);
+
+      const pick = ranked[0];
+      const pickEl = card.querySelector('.thw-pick');
+      if (pick && pickEl) {
+        const mStr = (Number(pick.d.filament_mm || 0) / 1000).toFixed(1);
+        const swStr = Number(pick.d.switch_count || 0);
+        pickEl.innerHTML = `💡 Best Pick: <strong>T${pick.i} (${esc(pick.mat)})</strong> — ${pick.score.toFixed(2)} pts (${mStr} m, ${swStr} swaps)`;
+      }
+
+      const rowsEl = card.querySelector('.thw-rows');
+      if (rowsEl) {
+        rowsEl.innerHTML = items.map(it => {
+          const r = rankOf[it.i];
+          const pct = maxScore > 0 ? Math.round((it.score / maxScore) * 100) : 0;
+          const mStr = (Number(it.d.filament_mm || 0) / 1000).toFixed(1);
+          const swStr = Number(it.d.switch_count || 0);
+          return `
+            <div class="thw-row">
+              <div class="thw-row-top">
+                <span class="thw-left">
+                  <span class="thw-dot thw-r${r}"></span>
+                  <strong>T${it.i}</strong>
+                  <span class="thw-mat">${esc(it.mat)}</span>
+                  <span class="thw-badge thw-b${r}">${RANKS[r]}</span>
+                </span>
+                <span class="thw-right">
+                  <span class="thw-meta">${mStr} m · ${swStr} swaps</span>
+                  <strong>${it.score.toFixed(2)} pts</strong>
+                </span>
+              </div>
+              <div class="thw-track"><div class="thw-fill thw-r${r}" style="width:${pct}%"></div></div>
+            </div>`;
+        }).join('');
+      }
+    } catch (_e) {}
+  }
+
+  function injectDashboardCard() {
+    const existing = document.getElementById(CARD_ID);
+    if (!isDashboardRoute()) {
+      if (existing) existing.remove();
+      return;
+    }
+    if (existing && document.body.contains(existing)) return;
+
+    const col = findDashboardColumn();
+    if (!col) return;
+
+    injectStyles();
+    const sampleCard = col.querySelector('.v-card');
+    const bg = sampleCard ? getComputedStyle(sampleCard).backgroundColor : '#1e1e20';
+
+    const card = document.createElement('div');
+    card.id = CARD_ID;
+    card.className = 'v-card v-sheet theme--dark';
+    if (bg && bg !== 'rgba(0, 0, 0, 0)' && bg !== 'transparent') {
+      card.style.backgroundColor = bg;
+    }
+
+    card.innerHTML = `
+      <div class="thw-hdr">
+        <a class="thw-title" href="/toolhead-wear/">
+          <svg viewBox="0 0 24 24"><path d="${ICON_PATH}"></path></svg>
+          <span>Toolhead Wear</span>
+        </a>
+        <div class="thw-actions">
+          <div class="thw-modes" role="group" aria-label="Wear Score Mode">
+            <button type="button" data-mode="filament">Filament</button>
+            <button type="button" data-mode="swaps">Swaps</button>
+            <button type="button" data-mode="hybrid">Hybrid</button>
+          </div>
+          <a class="thw-open" href="/toolhead-wear/">Full View ↗</a>
+        </div>
+      </div>
+      <div class="thw-body">
+        <div class="thw-pick">💡 Loading toolhead wear...</div>
+        <div class="thw-rows"></div>
+      </div>
+    `;
+
+    card.querySelectorAll('.thw-modes button').forEach(btn => {
+      btn.addEventListener('click', () => setMode(btn.dataset.mode));
+    });
+
+    col.appendChild(card);
+    refreshCardData();
+  }
+
+  function tick() {
+    rafPending = false;
+    injectSidebarLink();
+    injectDashboardCard();
+  }
+
+  function scheduleTick() {
+    if (rafPending) return;
+    rafPending = true;
+    requestAnimationFrame(tick);
+  }
+
+  const observer = new MutationObserver(scheduleTick);
   observer.observe(document.documentElement, { childList: true, subtree: true });
-  window.addEventListener('DOMContentLoaded', inject);
-  inject();
+  window.addEventListener('DOMContentLoaded', scheduleTick);
+  window.addEventListener('hashchange', scheduleTick);
+  window.addEventListener('popstate', scheduleTick);
+
+  pollTimer = setInterval(() => {
+    if (!document.hidden && isDashboardRoute()) {
+      refreshCardData();
+    }
+  }, 5000);
+
+  scheduleTick();
 })();

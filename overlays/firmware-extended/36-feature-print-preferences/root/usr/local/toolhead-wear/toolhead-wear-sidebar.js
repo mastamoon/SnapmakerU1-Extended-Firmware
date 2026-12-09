@@ -5,18 +5,55 @@
   const LINK_ID = 'thw-sb-link';
   const CARD_ID = 'thw-dash-card';
   const STYLE_ID = 'thw-dash-style';
+  const DROP_LINE_ID = 'thw-drop-line';
+  const SETTINGS_ITEM_ID = 'thw-settings-item';
+  const POS_KEY = 'thw_dash_pos_v1';
+  const HIDE_KEY = 'thw_dash_hidden_v1';
+
   const NAMES = ['extruder', 'extruder1', 'extruder2', 'extruder3'];
   const RANKS = ['Lowest', 'Low', 'Moderate', 'Highest'];
   const ICON_PATH =
     'M12,3C10.73,3 9.6,3.8 9.18,5H3V7H4.95L2,14C1.53,16 3,17 5.5,17C8,17 9.56,16 9,14L6.05,7H9.17C9.5,7.85 10.15,8.5 11,8.83V19H2V21H22V19H13V8.82C13.85,8.5 14.5,7.85 14.82,7H17.95L15,14C14.53,16 16,17 18.5,17C21,17 22.56,16 22,14L19.05,7H21V5H14.83C14.4,3.8 13.27,3 12,3M12,5A1,1 0 0,1 13,6A1,1 0 0,1 12,7A1,1 0 0,1 11,6A1,1 0 0,1 12,5M5.5,10.25L7,14H4L5.5,10.25M18.5,10.25L20,14H17L18.5,10.25Z';
+  const DRAG_PATH =
+    'M9,3H11V5H9V3M13,3H15V5H13V3M9,7H11V9H9V7M13,7H15V9H13V7M9,11H11V13H9V11M13,11H15V13H13V11M9,15H11V17H9V15M13,15H15V17H13V15M9,19H11V21H9V19M13,19H15V21H13V19Z';
 
-  let pollTimer = null;
   let rafPending = false;
+  let isDraggingCard = false;
+  let pendingDrop = null;
 
   function esc(s) {
     return String(s ?? '').replace(/[&<>"']/g, c => ({
       '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'
     }[c]));
+  }
+
+  function getSavedPos() {
+    try {
+      const raw = JSON.parse(localStorage.getItem(POS_KEY) || 'null');
+      if (raw && typeof raw === 'object' && Number.isInteger(raw.col)) return raw;
+    } catch (_e) {}
+    return { col: 1, mode: 'top', target: '' };
+  }
+
+  function savePos(pos) {
+    try {
+      localStorage.setItem(POS_KEY, JSON.stringify(pos));
+    } catch (_e) {}
+  }
+
+  function isCardHidden() {
+    try {
+      return localStorage.getItem(HIDE_KEY) === '1';
+    } catch (_e) {
+      return false;
+    }
+  }
+
+  function setCardHidden(hidden) {
+    try {
+      if (hidden) localStorage.setItem(HIDE_KEY, '1');
+      else localStorage.removeItem(HIDE_KEY);
+    } catch (_e) {}
   }
 
   function injectStyles() {
@@ -31,6 +68,19 @@
         border: 1px solid rgba(255,255,255,0.08);
         color: #e6edf3;
         font-family: inherit;
+        transition: opacity 0.15s ease, box-shadow 0.15s ease;
+      }
+      #${CARD_ID}.thw-dragging {
+        opacity: 0.45;
+        box-shadow: 0 0 0 2px #3b82f6;
+      }
+      #${DROP_LINE_ID} {
+        height: 4px;
+        border-radius: 999px;
+        background: #3b82f6;
+        box-shadow: 0 0 10px rgba(59,130,246,0.85);
+        margin: 4px 0 12px;
+        pointer-events: none;
       }
       #${CARD_ID} .thw-hdr {
         display: flex;
@@ -41,11 +91,38 @@
         padding: 10px 14px;
         background: rgba(255,255,255,0.03);
         border-bottom: 1px solid rgba(255,255,255,0.08);
+        user-select: none;
+      }
+      #${CARD_ID} .thw-title-group {
+        display: inline-flex;
+        align-items: center;
+        gap: 6px;
+      }
+      #${CARD_ID} .thw-grip {
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        cursor: grab;
+        color: rgba(255,255,255,0.45);
+        padding: 2px;
+        border-radius: 4px;
+      }
+      #${CARD_ID} .thw-grip:hover {
+        color: #fff;
+        background: rgba(255,255,255,0.08);
+      }
+      #${CARD_ID} .thw-grip:active {
+        cursor: grabbing;
+      }
+      #${CARD_ID} .thw-grip svg {
+        width: 17px;
+        height: 17px;
+        fill: currentColor;
       }
       #${CARD_ID} .thw-title {
         display: inline-flex;
         align-items: center;
-        gap: 8px;
+        gap: 7px;
         font-size: 0.95rem;
         font-weight: 600;
         color: inherit;
@@ -183,6 +260,33 @@
         border-radius: 999px;
         transition: width 0.25s ease;
       }
+      #${SETTINGS_ITEM_ID} {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        padding: 10px 12px;
+        cursor: grab;
+        user-select: none;
+        border-top: 1px solid rgba(255,255,255,0.06);
+      }
+      #${SETTINGS_ITEM_ID}:active { cursor: grabbing; }
+      #${SETTINGS_ITEM_ID} .thw-set-left {
+        display: inline-flex;
+        align-items: center;
+        gap: 12px;
+        font-size: 0.92rem;
+      }
+      #${SETTINGS_ITEM_ID} svg {
+        width: 20px;
+        height: 20px;
+        fill: rgba(255,255,255,0.75);
+      }
+      #${SETTINGS_ITEM_ID} input[type="checkbox"] {
+        width: 18px;
+        height: 18px;
+        accent-color: #2196f3;
+        cursor: pointer;
+      }
     `;
     document.head.appendChild(st);
   }
@@ -203,11 +307,8 @@
     item.classList.remove('v-list-item--active', 'primary--text');
 
     const title = item.querySelector('.v-list-item__title');
-    if (title) {
-      title.textContent = 'Toolhead Wear';
-    } else {
-      item.textContent = 'Toolhead Wear';
-    }
+    if (title) title.textContent = 'Toolhead Wear';
+    else item.textContent = 'Toolhead Wear';
 
     const svg = item.querySelector('svg');
     if (svg) {
@@ -225,21 +326,125 @@
     return !h || h === '#' || h === '#/' || h.startsWith('#/?');
   }
 
-  function findDashboardColumn() {
+  function getDashboardColumns() {
     const main = document.querySelector('.v-main');
-    if (!main) return null;
+    if (!main) return [];
     const rows = Array.from(main.querySelectorAll('.row'));
     for (const row of rows) {
       const cols = Array.from(row.children).filter(
         el => el.className && /\bcol-/.test(el.className) && el.querySelector('.v-card')
       );
-      if (cols.length >= 2) {
-        cols.sort((a, b) => a.offsetHeight - b.offsetHeight);
-        return cols[0];
-      }
+      if (cols.length >= 2) return cols;
     }
     const singleCol = main.querySelector('.row > [class*="col-"]');
-    return singleCol && singleCol.querySelector('.v-card') ? singleCol : null;
+    return singleCol && singleCol.querySelector('.v-card') ? [singleCol] : [];
+  }
+
+  function getCardTitle(cardEl) {
+    if (!cardEl) return '';
+    const hdr = cardEl.querySelector('.v-toolbar__title, .v-card__title, .card-title, header');
+    const txt = (hdr ? hdr.textContent : cardEl.textContent || '').trim().split('\n')[0].trim();
+    return txt.slice(0, 48);
+  }
+
+  function getColumnNativeCards(col) {
+    return Array.from(col.children).filter(
+      el => el.id !== CARD_ID && el.id !== DROP_LINE_ID && el.classList && el.classList.contains('v-card')
+    );
+  }
+
+  function removeDropLine() {
+    const line = document.getElementById(DROP_LINE_ID);
+    if (line) line.remove();
+  }
+
+  function ensureDropLine() {
+    let line = document.getElementById(DROP_LINE_ID);
+    if (!line) {
+      line = document.createElement('div');
+      line.id = DROP_LINE_ID;
+    }
+    return line;
+  }
+
+  function setupColumnDropZones(cols) {
+    cols.forEach((col, colIdx) => {
+      if (col.dataset.thwDropBound === '1') return;
+      col.dataset.thwDropBound = '1';
+
+      col.addEventListener('dragover', e => {
+        if (!isDraggingCard) return;
+        e.preventDefault();
+        if (e.dataTransfer) e.dataTransfer.dropEffect = 'move';
+
+        const cards = getColumnNativeCards(col);
+        const line = ensureDropLine();
+        let insertBeforeEl = null;
+        let pos = { col: colIdx, mode: 'bottom', target: '' };
+
+        for (let i = 0; i < cards.length; i++) {
+          const rect = cards[i].getBoundingClientRect();
+          const midY = rect.top + rect.height / 2;
+          if (e.clientY < midY) {
+            insertBeforeEl = cards[i];
+            const t = getCardTitle(cards[i]);
+            pos = i === 0
+              ? { col: colIdx, mode: 'top', target: t }
+              : { col: colIdx, mode: 'before', target: t };
+            break;
+          }
+        }
+
+        if (!insertBeforeEl && cards.length > 0) {
+          pos = { col: colIdx, mode: 'after', target: getCardTitle(cards[cards.length - 1]) };
+        } else if (cards.length === 0) {
+          pos = { col: colIdx, mode: 'top', target: '' };
+        }
+
+        pendingDrop = pos;
+        if (insertBeforeEl) col.insertBefore(line, insertBeforeEl);
+        else col.appendChild(line);
+      });
+
+      col.addEventListener('drop', e => {
+        if (!isDraggingCard) return;
+        e.preventDefault();
+        removeDropLine();
+        if (pendingDrop) {
+          savePos(pendingDrop);
+          pendingDrop = null;
+          placeCardInColumns(getDashboardColumns());
+        }
+      });
+    });
+  }
+
+  function placeCardInColumns(cols) {
+    const card = document.getElementById(CARD_ID);
+    if (!card || !cols.length) return;
+
+    const pos = getSavedPos();
+    const colIdx = Math.max(0, Math.min(Number(pos.col) || 0, cols.length - 1));
+    const col = cols[colIdx];
+    const nativeCards = getColumnNativeCards(col);
+
+    let refEl = null;
+    if (pos.mode === 'top') {
+      refEl = nativeCards[0] || null;
+    } else if (pos.mode === 'before' && pos.target) {
+      refEl = nativeCards.find(c => getCardTitle(c) === pos.target) || null;
+    } else if (pos.mode === 'after' && pos.target) {
+      const match = nativeCards.find(c => getCardTitle(c) === pos.target);
+      if (match) {
+        let nxt = match.nextElementSibling;
+        while (nxt && (nxt.id === CARD_ID || nxt.id === DROP_LINE_ID)) nxt = nxt.nextElementSibling;
+        refEl = nxt;
+      }
+    }
+
+    if (card.parentElement === col && card.nextElementSibling === refEl) return;
+    if (refEl) col.insertBefore(card, refEl);
+    else col.appendChild(card);
   }
 
   async function setMode(mode) {
@@ -255,7 +460,7 @@
 
   async function refreshCardData() {
     const card = document.getElementById(CARD_ID);
-    if (!card || !isDashboardRoute()) return;
+    if (!card || !isDashboardRoute() || isCardHidden()) return;
 
     try {
       const [stRes, klRes] = await Promise.all([
@@ -322,17 +527,22 @@
 
   function injectDashboardCard() {
     const existing = document.getElementById(CARD_ID);
-    if (!isDashboardRoute()) {
+    if (!isDashboardRoute() || isCardHidden()) {
       if (existing) existing.remove();
       return;
     }
-    if (existing && document.body.contains(existing)) return;
 
-    const col = findDashboardColumn();
-    if (!col) return;
+    const cols = getDashboardColumns();
+    if (!cols.length) return;
+    setupColumnDropZones(cols);
+
+    if (existing && document.body.contains(existing)) {
+      if (!isDraggingCard) placeCardInColumns(cols);
+      return;
+    }
 
     injectStyles();
-    const sampleCard = col.querySelector('.v-card');
+    const sampleCard = cols[0].querySelector('.v-card');
     const bg = sampleCard ? getComputedStyle(sampleCard).backgroundColor : '#1e1e20';
 
     const card = document.createElement('div');
@@ -344,10 +554,13 @@
 
     card.innerHTML = `
       <div class="thw-hdr">
-        <a class="thw-title" href="/toolhead-wear/">
-          <svg viewBox="0 0 24 24"><path d="${ICON_PATH}"></path></svg>
-          <span>Toolhead Wear</span>
-        </a>
+        <div class="thw-title-group">
+          <span class="thw-grip" title="Drag card to move anywhere on the dashboard"><svg viewBox="0 0 24 24"><path d="${DRAG_PATH}"></path></svg></span>
+          <a class="thw-title" href="/toolhead-wear/">
+            <svg viewBox="0 0 24 24"><path d="${ICON_PATH}"></path></svg>
+            <span>Toolhead Wear</span>
+          </a>
+        </div>
         <div class="thw-actions">
           <div class="thw-modes" role="group" aria-label="Wear Score Mode">
             <button type="button" data-mode="filament">Filament</button>
@@ -363,18 +576,146 @@
       </div>
     `;
 
+    const grip = card.querySelector('.thw-grip');
+    grip.addEventListener('pointerdown', () => { card.draggable = true; });
+    window.addEventListener('pointerup', () => { if (!isDraggingCard) card.draggable = false; });
+
+    card.addEventListener('dragstart', e => {
+      isDraggingCard = true;
+      card.classList.add('thw-dragging');
+      if (e.dataTransfer) {
+        e.dataTransfer.effectAllowed = 'move';
+        e.dataTransfer.setData('text/plain', CARD_ID);
+      }
+    });
+
+    card.addEventListener('dragend', () => {
+      isDraggingCard = false;
+      card.draggable = false;
+      card.classList.remove('thw-dragging');
+      removeDropLine();
+      pendingDrop = null;
+    });
+
     card.querySelectorAll('.thw-modes button').forEach(btn => {
       btn.addEventListener('click', () => setMode(btn.dataset.mode));
     });
 
-    col.appendChild(card);
+    cols[0].appendChild(card);
+    placeCardInColumns(cols);
     refreshCardData();
+  }
+
+  function injectInterfaceSettingsOption() {
+    const dialog = document.querySelector('.v-dialog--active');
+    if (!dialog) return;
+
+    const resetBtn = Array.from(dialog.querySelectorAll('button')).find(
+      b => b.textContent.trim().toUpperCase().includes('RESET LAYOUT')
+    );
+    if (!resetBtn) return;
+
+    if (resetBtn.dataset.thwResetBound !== '1') {
+      resetBtn.dataset.thwResetBound = '1';
+      resetBtn.addEventListener('click', () => {
+        try {
+          localStorage.removeItem(POS_KEY);
+          localStorage.removeItem(HIDE_KEY);
+        } catch (_e) {}
+        setTimeout(() => {
+          injectDashboardCard();
+          const cb = document.querySelector(`#${SETTINGS_ITEM_ID} input[type="checkbox"]`);
+          if (cb) cb.checked = true;
+        }, 80);
+      });
+    }
+
+    const listCols = Array.from(dialog.querySelectorAll('.col-12.col-md-6, .col-md-6')).filter(
+      el => el.querySelector('input[type="checkbox"]')
+    );
+    if (listCols.length < 2) return;
+
+    const pos = getSavedPos();
+    const targetCol = listCols[Math.min(Number(pos.col) || 0, listCols.length - 1)];
+    const listBox = targetCol.querySelector('.v-card, .v-sheet') || targetCol;
+
+    let item = document.getElementById(SETTINGS_ITEM_ID);
+    if (!item) {
+      injectStyles();
+      item = document.createElement('div');
+      item.id = SETTINGS_ITEM_ID;
+      item.draggable = true;
+      item.innerHTML = `
+        <span class="thw-set-left">
+          <svg viewBox="0 0 24 24"><path d="${DRAG_PATH}"></path></svg>
+          <svg viewBox="0 0 24 24"><path d="${ICON_PATH}"></path></svg>
+          <span>Toolhead Wear</span>
+        </span>
+        <input type="checkbox" ${isCardHidden() ? '' : 'checked'} aria-label="Show Toolhead Wear card">
+      `;
+
+      const cb = item.querySelector('input[type="checkbox"]');
+      cb.addEventListener('change', () => {
+        setCardHidden(!cb.checked);
+        injectDashboardCard();
+      });
+
+      item.addEventListener('dragstart', e => {
+        if (e.dataTransfer) {
+          e.dataTransfer.effectAllowed = 'move';
+          e.dataTransfer.setData('text/plain', SETTINGS_ITEM_ID);
+        }
+      });
+
+      listCols.forEach((colEl, cIdx) => {
+        if (colEl.dataset.thwSetDrop === '1') return;
+        colEl.dataset.thwSetDrop = '1';
+        colEl.addEventListener('dragover', e => {
+          e.preventDefault();
+        });
+        colEl.addEventListener('drop', e => {
+          e.preventDefault();
+          const box = colEl.querySelector('.v-card, .v-sheet') || colEl;
+          const rows = Array.from(box.children).filter(r => r.id !== SETTINGS_ITEM_ID);
+          let beforeRow = null;
+          let newPos = { col: cIdx, mode: 'bottom', target: '' };
+          for (let i = 0; i < rows.length; i++) {
+            const rect = rows[i].getBoundingClientRect();
+            if (e.clientY < rect.top + rect.height / 2) {
+              beforeRow = rows[i];
+              const label = rows[i].textContent.trim().split('\n')[0].trim();
+              newPos = i === 0
+                ? { col: cIdx, mode: 'top', target: label }
+                : { col: cIdx, mode: 'before', target: label };
+              break;
+            }
+          }
+          if (!beforeRow && rows.length > 0) {
+            const lastLabel = rows[rows.length - 1].textContent.trim().split('\n')[0].trim();
+            newPos = { col: cIdx, mode: 'after', target: lastLabel };
+          }
+          if (beforeRow) box.insertBefore(item, beforeRow);
+          else box.appendChild(item);
+          savePos(newPos);
+          placeCardInColumns(getDashboardColumns());
+        });
+      });
+    }
+
+    if (item.parentElement !== listBox) {
+      if (pos.mode === 'top' && listBox.firstChild) {
+        listBox.insertBefore(item, listBox.firstChild);
+      } else {
+        listBox.appendChild(item);
+      }
+    }
   }
 
   function tick() {
     rafPending = false;
     injectSidebarLink();
     injectDashboardCard();
+    injectInterfaceSettingsOption();
   }
 
   function scheduleTick() {
@@ -389,7 +730,7 @@
   window.addEventListener('hashchange', scheduleTick);
   window.addEventListener('popstate', scheduleTick);
 
-  pollTimer = setInterval(() => {
+  setInterval(() => {
     if (!document.hidden && isDashboardRoute()) {
       refreshCardData();
     }

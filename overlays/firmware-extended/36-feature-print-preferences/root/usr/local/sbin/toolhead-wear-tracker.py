@@ -71,7 +71,16 @@ WEAR_FILE = os.path.join(PDIR, "toolhead_wear.json")
 SW_FILE = os.path.join(PDIR, "extruder_switch_recorder.json")
 TOOLS = ["extruder", "extruder1", "extruder2", "extruder3"]
 LOCK = threading.Lock()
-STATE = {"version": 2, "score_mode": "filament", "seeded_from_history": False, "updated_at": None, "tools": {}, "hardware": {}, "slot_hardware": {}}
+STATE = {
+    "version": 3,
+    "score_mode": "filament",
+    "seeded_from_history": False,
+    "updated_at": None,
+    "tools": {},
+    "hardware": {},
+    "slot_hardware": {},
+    "sw_baseline": {},
+}
 RUNNING = True
 
 def on_sig(_s, _f):
@@ -156,7 +165,7 @@ def bind_hardware(st, hw_map):
             continue
         prev_hw = st["slot_hardware"].get(t)
         if hw not in st["hardware"]:
-            if prev_hw is None and any(st["tools"][t].get(k, 0) for k in ("filament_mm", "active_print_seconds", "heated_seconds")):
+            if prev_hw is None and any(st["tools"][t].get(k, 0) for k in ("filament_mm", "active_print_seconds", "heated_seconds", "switch_count")):
                 rec = blank_tool()
                 rec.update(st["tools"][t])
             else:
@@ -192,15 +201,70 @@ def seed_history(st):
     st["seeded_from_history"] = True
     return True
 
+def _read_raw_sw():
+    if not os.path.exists(SW_FILE):
+        return None
+    try:
+        sw = json.load(open(SW_FILE, "r", encoding="utf-8"))
+        out = {}
+        for t in TOOLS:
+            if isinstance(sw.get(t), dict):
+                out[t] = {
+                    "switch_count": int(sw[t].get("switch_count") or 0),
+                    "error_count": int(sw[t].get("error_count") or 0),
+                }
+        return out
+    except Exception:
+        return None
+
+def rebaseline_sw(st):
+    raw = _read_raw_sw()
+    if raw is None:
+        return
+    st["sw_baseline"] = raw
+
+def sync_sw(st):
+    raw = _read_raw_sw()
+    if raw is None:
+        return False
+    st.setdefault("sw_baseline", {})
+    changed = False
+    for t in TOOLS:
+        if t not in raw:
+            continue
+        r_sw = raw[t]["switch_count"]
+        r_err = raw[t]["error_count"]
+        if t not in st["sw_baseline"]:
+            # First-time baseline capture: preserve existing tool count if already populated, else seed from recorder
+            if int(st["tools"][t].get("switch_count") or 0) == 0 and r_sw > 0:
+                st["tools"][t]["switch_count"] = r_sw
+                st["tools"][t]["error_count"] = r_err
+            st["sw_baseline"][t] = {"switch_count": r_sw, "error_count": r_err}
+            changed = True
+            continue
+        prev_sw = int(st["sw_baseline"][t].get("switch_count") or 0)
+        prev_err = int(st["sw_baseline"][t].get("error_count") or 0)
+        d_sw = (r_sw - prev_sw) if r_sw >= prev_sw else r_sw
+        d_err = (r_err - prev_err) if r_err >= prev_err else r_err
+        if d_sw > 0 or d_err > 0:
+            st["tools"][t]["switch_count"] = int(st["tools"][t].get("switch_count") or 0) + d_sw
+            st["tools"][t]["error_count"] = int(st["tools"][t].get("error_count") or 0) + d_err
+            changed = True
+        if r_sw != prev_sw or r_err != prev_err:
+            st["sw_baseline"][t] = {"switch_count": r_sw, "error_count": r_err}
+            changed = True
+    return changed
+
 def load_state():
     st = {
-        "version": 2,
+        "version": 3,
         "score_mode": "filament",
         "seeded_from_history": False,
         "updated_at": None,
         "tools": {t: blank_tool() for t in TOOLS},
         "hardware": {},
         "slot_hardware": {},
+        "sw_baseline": {},
     }
     if os.path.exists(WEAR_FILE):
         try:
@@ -219,41 +283,44 @@ def load_state():
                         st["hardware"][hw] = base
             if isinstance(d.get("slot_hardware"), dict):
                 st["slot_hardware"].update(d["slot_hardware"])
+            if isinstance(d.get("sw_baseline"), dict):
+                st["sw_baseline"].update(d["sw_baseline"])
         except Exception:
             pass
     if not st["seeded_from_history"]:
         for _ in range(15):
             if not RUNNING or (seed_history(st) and not save_json(WEAR_FILE, st)): break
             time.sleep(2.0)
-    if bind_hardware(st, detect_hardware_map()):
+    hw_changed = bind_hardware(st, detect_hardware_map())
+    sw_changed = sync_sw(st)
+    if hw_changed or sw_changed:
         try:
             save_json(WEAR_FILE, st)
         except Exception:
             pass
     return st
 
-def sync_sw(st):
-    if not os.path.exists(SW_FILE): return
-    try:
-        sw = json.load(open(SW_FILE, "r", encoding="utf-8"))
-        for t in TOOLS:
-            if isinstance(sw.get(t), dict):
-                st["tools"][t]["switch_count"] = int(sw[t].get("switch_count") or 0)
-                st["tools"][t]["error_count"] = int(sw[t].get("error_count") or 0)
-    except Exception: pass
-
 class Handler(BaseHTTPRequestHandler):
     def log_message(self, *_a): pass
-    def _send(self, code, obj):
-        b = json.dumps(obj).encode("utf-8")
+    def _send(self, code, obj, extra_headers=None):
+        b = json.dumps(obj, indent=2, sort_keys=True).encode("utf-8")
         self.send_response(code)
         self.send_header("Content-Type", "application/json")
+        if extra_headers:
+            for k, v in extra_headers.items():
+                self.send_header(k, v)
         self.send_header("Content-Length", str(len(b)))
         self.end_headers()
         self.wfile.write(b)
     def do_GET(self):
         if self.path.startswith("/api/sidebar"):
             return self._send(200, {"sidebar": os.path.exists(SIDEBAR_FILE) and os.path.exists(SIDEBAR_CONF_DST)})
+        if self.path.startswith("/api/backup"):
+            with LOCK:
+                snap = json.loads(json.dumps(STATE))
+            snap["backup_format"] = "snapmaker-u1-toolhead-wear-v1"
+            snap["exported_at"] = int(time.time())
+            return self._send(200, snap, {"Content-Disposition": 'attachment; filename="toolhead-wear-backup.json"'})
         if not self.path.startswith("/api/status"): return self._send(404, {"error": "not found"})
         with LOCK:
             out = json.loads(json.dumps(STATE))
@@ -266,7 +333,14 @@ class Handler(BaseHTTPRequestHandler):
         self._send(200, out)
     def do_POST(self):
         ln = int(self.headers.get("Content-Length") or 0)
-        body = json.loads(self.rfile.read(ln) or b"{}")
+        if ln > 1048576:
+            return self._send(413, {"error": "payload too large"})
+        try:
+            body = json.loads(self.rfile.read(ln) or b"{}")
+        except Exception:
+            return self._send(400, {"error": "invalid json"})
+        if not isinstance(body, dict):
+            return self._send(400, {"error": "invalid payload"})
         if self.path.startswith("/api/mode"):
             mode = str(body.get("mode") or "").strip().lower()
             if mode not in VALID_MODES:
@@ -300,9 +374,52 @@ class Handler(BaseHTTPRequestHandler):
                         fresh["last_slot"] = t
                         STATE["hardware"][hw] = fresh
                     STATE["tools"][t] = fresh
+                    rebaseline_sw(STATE)
                     STATE["updated_at"] = int(time.time())
                     save_json(WEAR_FILE, STATE)
                 return self._send(200, {"ok": True})
+        if self.path.startswith("/api/restore"):
+            hw_in = body.get("hardware")
+            tools_in = body.get("tools")
+            if not isinstance(hw_in, dict) and not isinstance(tools_in, dict):
+                return self._send(400, {"error": "invalid backup file"})
+            new_hw = {}
+            if isinstance(hw_in, dict):
+                for hw, rec in hw_in.items():
+                    if isinstance(rec, dict) and re.match(r"^[A-Za-z0-9_-]{4,64}$", str(hw)):
+                        base = blank_tool()
+                        for k in ("filament_mm", "filament_g", "active_print_seconds", "heated_seconds"):
+                            if k in rec:
+                                base[k] = max(0.0, float(rec[k] or 0.0))
+                        for k in ("switch_count", "error_count"):
+                            if k in rec:
+                                base[k] = max(0, int(rec[k] or 0))
+                        if isinstance(rec.get("last_slot"), str):
+                            base["last_slot"] = rec["last_slot"]
+                        new_hw[str(hw).upper()] = base
+            new_tools = {t: blank_tool() for t in TOOLS}
+            if isinstance(tools_in, dict):
+                for t in TOOLS:
+                    if isinstance(tools_in.get(t), dict):
+                        for k in ("filament_mm", "filament_g", "active_print_seconds", "heated_seconds"):
+                            if k in tools_in[t]:
+                                new_tools[t][k] = max(0.0, float(tools_in[t][k] or 0.0))
+                        for k in ("switch_count", "error_count"):
+                            if k in tools_in[t]:
+                                new_tools[t][k] = max(0, int(tools_in[t][k] or 0))
+            hw_map = detect_hardware_map()
+            with LOCK:
+                if body.get("score_mode") in VALID_MODES:
+                    STATE["score_mode"] = body["score_mode"]
+                STATE["seeded_from_history"] = True
+                STATE["hardware"] = new_hw
+                STATE["tools"] = new_tools
+                STATE["slot_hardware"] = {}
+                bind_hardware(STATE, hw_map)
+                rebaseline_sw(STATE)
+                STATE["updated_at"] = int(time.time())
+                save_json(WEAR_FILE, STATE)
+            return self._send(200, {"ok": True, "restored_hardware_count": len(new_hw)})
         self._send(400, {"error": "bad request"})
 
 def main():
@@ -311,7 +428,6 @@ def main():
     signal.signal(signal.SIGINT, on_sig)
     with LOCK:
         STATE = load_state()
-        sync_sw(STATE)
     ThreadingHTTPServer.allow_reuse_address = True
     srv = ThreadingHTTPServer(("127.0.0.1", 9095), Handler)
     threading.Thread(target=srv.serve_forever, daemon=True).start()
@@ -343,7 +459,8 @@ def main():
                             dmm = pos - prev
                             e["filament_mm"] = round(e["filament_mm"] + dmm, 3)
                             e["filament_g"] = round(e["filament_g"] + dmm * 0.00298, 3); dirty = True
-                sync_sw(STATE)
+                if sync_sw(STATE):
+                    dirty = True
         except Exception: pass
         if dirty and (now - tsave) >= 30.0:
             with LOCK:
@@ -353,7 +470,8 @@ def main():
         time.sleep(2.0)
     srv.shutdown()
     with LOCK:
-        STATE["updated_at"] = int(time.time()); sync_sw(STATE)
+        STATE["updated_at"] = int(time.time())
+        sync_sw(STATE)
         try: save_json(WEAR_FILE, STATE)
         except Exception: pass
 

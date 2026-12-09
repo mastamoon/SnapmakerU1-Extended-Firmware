@@ -5,36 +5,86 @@
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <title>Toolhead Wear Tracker</title>
 <style>
-  :root{--bg:#121417;--card:#1b1f24;--border:#2c323b;--fg:#e6edf3;--muted:#8b949e;--r0:#22c55e;--r1:#eab308;--r2:#f97316;--r3:#ef4444;}
+  :root{
+    --bg:#121417;
+    --card:#1b1f24;
+    --card-sub:#15191e;
+    --border:#2c323b;
+    --fg:#e6edf3;
+    --muted:#8b949e;
+    --r0:#22c55e;
+    --r1:#eab308;
+    --r2:#f97316;
+    --r3:#ef4444;
+  }
   *{box-sizing:border-box;font-family:system-ui,-apple-system,sans-serif;}
-  body{margin:0;padding:16px;background:var(--bg);color:var(--fg);}
-  header{display:flex;flex-wrap:wrap;justify-content:space-between;align-items:center;gap:12px;margin-bottom:16px;padding-bottom:12px;border-bottom:1px solid var(--border);}
-  h1{margin:0;font-size:1.25rem;}
+  body{margin:0;padding:18px;background:var(--bg);color:var(--fg);}
+  .wrap{max-width:1220px;margin:0 auto;}
+
+  header{display:flex;flex-wrap:wrap;justify-content:space-between;align-items:center;gap:12px;margin-bottom:14px;padding-bottom:14px;border-bottom:1px solid var(--border);}
+  .title-wrap{display:flex;align-items:center;gap:10px;}
+  h1{margin:0;font-size:1.22rem;letter-spacing:-.01em;}
   .controls{display:flex;flex-wrap:wrap;align-items:center;gap:8px;}
-  .mode-group{display:inline-flex;background:#161a1f;border:1px solid var(--border);border-radius:6px;overflow:hidden;}
-  .mode-group button{border:0;border-right:1px solid var(--border);border-radius:0;background:transparent;color:var(--muted);padding:6px 10px;font-size:.82rem;}
+  .mode-group{display:inline-flex;background:#161a1f;border:1px solid var(--border);border-radius:7px;overflow:hidden;}
+  .mode-group button{border:0;border-right:1px solid var(--border);border-radius:0;background:transparent;color:var(--muted);padding:6px 11px;font-size:.82rem;}
   .mode-group button:last-child{border-right:0;}
   .mode-group button.active{background:#2d3540;color:var(--fg);font-weight:600;}
-  .grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));gap:12px;}
-  .card{background:var(--card);border:1px solid var(--border);border-radius:10px;padding:14px;}
-  .card.rank-0{border-color:var(--r0);}
-  .card.rank-1{border-color:var(--r1);}
-  .card.rank-2{border-color:var(--r2);}
-  .card.rank-3{border-color:var(--r3);}
-  .row{display:flex;justify-content:space-between;align-items:center;margin:6px 0;font-size:.9rem;}
-  .muted{color:var(--muted);}
-  .sub-note{font-size:.75rem;color:var(--muted);}
-  .hw-id{font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:.72rem;color:var(--fg);}
-  .badge{font-size:.75rem;padding:2px 8px;border-radius:999px;background:#1f2937;border:1px solid currentColor;}
-  .badge.rank-0{color:var(--r0);}
-  .badge.rank-1{color:var(--r1);}
-  .badge.rank-2{color:var(--r2);}
-  .badge.rank-3{color:var(--r3);}
-  button{background:#252b33;color:var(--fg);border:1px solid var(--border);border-radius:6px;padding:6px 12px;cursor:pointer;font-size:.85rem;}
-  button:hover{opacity:.9;}
+
+  button,.btn-link{background:#222730;color:var(--fg);border:1px solid var(--border);border-radius:7px;padding:6px 12px;cursor:pointer;font-size:.83rem;text-decoration:none;display:inline-flex;align-items:center;gap:5px;transition:background .15s,border-color .15s;}
+  button:hover,.btn-link:hover{background:#2b323d;border-color:#3b4350;}
   button:disabled{opacity:.5;cursor:not-allowed;}
+
+  .pick-banner{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:10px;background:linear-gradient(90deg,rgba(34,197,94,.11),rgba(59,130,246,.08));border:1px solid rgba(34,197,94,.32);border-radius:10px;padding:11px 15px;margin-bottom:16px;font-size:.89rem;}
+  .pick-main{display:flex;align-items:center;gap:9px;}
+  .pick-icon{font-size:1.05rem;}
+  .pick-hint{font-size:.78rem;color:var(--muted);}
+
   .toast{display:none;margin-bottom:12px;padding:10px 14px;border-radius:8px;font-size:.88rem;border:1px solid var(--r0);background:rgba(34,197,94,.12);color:#86efac;}
   .toast.err{border-color:var(--r3);background:rgba(239,68,68,.12);color:#fca5a5;}
+
+  .grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(240px,1fr));gap:14px;}
+  .card{background:var(--card);border:1px solid var(--border);border-radius:12px;padding:15px;display:flex;flex-direction:column;gap:10px;box-shadow:0 4px 14px rgba(0,0,0,.22);}
+  .card.rank-0{border-color:rgba(34,197,94,.55);}
+  .card.rank-1{border-color:rgba(234,179,8,.45);}
+  .card.rank-2{border-color:rgba(249,115,22,.45);}
+  .card.rank-3{border-color:rgba(239,68,68,.55);}
+
+  .card-top{display:flex;justify-content:space-between;align-items:flex-start;gap:8px;}
+  .slot-title{font-size:1.05rem;font-weight:700;line-height:1.15;}
+  .slot-mat{display:block;font-size:.8rem;color:var(--muted);margin-top:2px;}
+
+  .badge{font-size:.68rem;font-weight:700;letter-spacing:.04em;text-transform:uppercase;padding:3px 8px;border-radius:999px;white-space:nowrap;}
+  .badge.rank-0{background:rgba(34,197,94,.16);color:#4ade80;border:1px solid rgba(34,197,94,.4);}
+  .badge.rank-1{background:rgba(234,179,8,.16);color:#facc15;border:1px solid rgba(234,179,8,.4);}
+  .badge.rank-2{background:rgba(249,115,22,.16);color:#fb923c;border:1px solid rgba(249,115,22,.4);}
+  .badge.rank-3{background:rgba(239,68,68,.16);color:#f87171;border:1px solid rgba(239,68,68,.4);}
+
+  .score-block{background:var(--card-sub);border:1px solid #242a32;border-radius:9px;padding:10px 11px;}
+  .score-row{display:flex;justify-content:space-between;align-items:baseline;margin-bottom:7px;}
+  .score-val{font-size:1.45rem;font-weight:700;letter-spacing:-.02em;line-height:1;}
+  .score-unit{font-size:.75rem;font-weight:400;color:var(--muted);margin-left:3px;}
+  .score-pct{font-size:.82rem;font-weight:600;}
+  .score-pct.rank-0{color:#4ade80;}
+  .score-pct.rank-1{color:#facc15;}
+  .score-pct.rank-2{color:#fb923c;}
+  .score-pct.rank-3{color:#f87171;}
+
+  .bar-track{height:7px;background:#252b34;border-radius:999px;overflow:hidden;}
+  .bar-fill{height:100%;border-radius:999px;transition:width .3s ease;}
+  .bar-fill.rank-0{background:var(--r0);}
+  .bar-fill.rank-1{background:var(--r1);}
+  .bar-fill.rank-2{background:var(--r2);}
+  .bar-fill.rank-3{background:var(--r3);}
+
+  .stats{display:flex;flex-direction:column;gap:6px;font-size:.86rem;padding:2px 0;}
+  .stat-row{display:flex;justify-content:space-between;align-items:center;gap:8px;}
+  .muted{color:var(--muted);}
+  .sub-note{font-size:.75rem;color:var(--muted);}
+  .hw-id{font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:.73rem;color:#cbd5e1;overflow:hidden;text-overflow:ellipsis;}
+
+  .btn-reset-card{width:100%;justify-content:center;margin-top:auto;padding:7px 10px;background:#20252e;font-weight:500;}
+  .btn-reset-card:hover{background:#2d2024;border-color:rgba(239,68,68,.55);color:#fca5a5;}
+
   .modal-backdrop{position:fixed;inset:0;background:rgba(0,0,0,.72);display:none;align-items:center;justify-content:center;padding:16px;z-index:1000;}
   .modal-backdrop.open{display:flex;}
   .modal{background:var(--card);border:1px solid var(--r3);border-radius:12px;max-width:460px;width:100%;padding:18px;box-shadow:0 12px 32px rgba(0,0,0,.55);}
@@ -60,24 +110,37 @@
 </style>
 </head>
 <body>
-<header>
-  <h1>⚖️ Toolhead Wear Tracker</h1>
-  <div class="controls">
-    <a href="/" style="color:var(--fg);text-decoration:none;background:#252b33;border:1px solid var(--border);border-radius:6px;padding:6px 12px;font-size:.85rem;">← Back</a>
-    <div class="mode-group" role="group" aria-label="Wear Score Mode">
-      <button id="mode-filament" onclick="setScoreMode('filament')" title="1.00 pt per 100 m of filament">Filament</button>
-      <button id="mode-swaps" onclick="setScoreMode('swaps')" title="1.00 pt per 100 dock swaps">Dock Swaps</button>
-      <button id="mode-hybrid" onclick="setScoreMode('hybrid')" title="50% Filament + 50% Dock Swaps">Hybrid</button>
+<div class="wrap">
+  <header>
+    <div class="title-wrap">
+      <a href="/" class="btn-link">← Back</a>
+      <h1>⚖️ Toolhead Wear Tracker</h1>
     </div>
-    <button onclick="openBackupModal()" title="Download JSON backup of all or selected toolheads">⬇ Backup</button>
-    <button onclick="document.getElementById('restoreFile').click()" title="Restore toolhead wear data from a JSON backup">⬆ Restore</button>
-    <input type="file" id="restoreFile" accept=".json,application/json" style="display:none" onchange="handleRestoreFile(event)">
-    <button id="sbBtn" onclick="toggleSidebar()">Sidebar Link: ...</button>
-    <button onclick="loadAll()">↻ Refresh</button>
+    <div class="controls">
+      <div class="mode-group" role="group" aria-label="Wear Score Mode">
+        <button id="mode-filament" onclick="setScoreMode('filament')" title="1.00 pt per 100 m of filament">Filament</button>
+        <button id="mode-swaps" onclick="setScoreMode('swaps')" title="1.00 pt per 100 dock swaps">Dock Swaps</button>
+        <button id="mode-hybrid" onclick="setScoreMode('hybrid')" title="50% Filament + 50% Dock Swaps">Hybrid</button>
+      </div>
+      <button onclick="openBackupModal()" title="Download JSON backup of all or selected toolheads">⬇ Backup</button>
+      <button onclick="document.getElementById('restoreFile').click()" title="Restore toolhead wear data from a JSON backup">⬆ Restore</button>
+      <input type="file" id="restoreFile" accept=".json,application/json" style="display:none" onchange="handleRestoreFile(event)">
+      <button id="sbBtn" onclick="toggleSidebar()">Sidebar Link: ...</button>
+      <button onclick="loadAll()">↻ Refresh</button>
+    </div>
+  </header>
+
+  <div id="pickBanner" class="pick-banner">
+    <div class="pick-main">
+      <span class="pick-icon">💡</span>
+      <span id="pickText">Loading toolhead wear recommendations...</span>
+    </div>
+    <span id="pickHint" class="pick-hint"></span>
   </div>
-</header>
-<div id="toast" class="toast"></div>
-<div id="grid" class="grid"></div>
+
+  <div id="toast" class="toast"></div>
+  <div id="grid" class="grid"></div>
+</div>
 
 <div id="backupModal" class="modal-backdrop" onclick="if(event.target===this)closeBackupModal()">
   <div class="modal info" role="dialog" aria-modal="true" aria-labelledby="backupTitle">
@@ -102,7 +165,7 @@
     <div class="modal-meta" id="backupToolList" style="display:none"></div>
     <div class="modal-actions">
       <button id="backupCancel" onclick="closeBackupModal()">Cancel</button>
-      <button id="backupConfirm" class="btn-primary" onclick="confirmBackup()">Download Backup</button>
+      <button id="backupConfirm" class="btn-primary" onclick="confirmBackup()">Download All Backup</button>
     </div>
   </div>
 </div>
@@ -139,7 +202,7 @@
 const NAMES=["extruder","extruder1","extruder2","extruder3"];
 const RANKS=["Lowest Wear","Low Wear","Moderate Wear","Highest Wear"];
 const MODE_HINTS={
-  filament:"1 pt / 100m",
+  filament:"1 pt / 100 m",
   swaps:"1 pt / 100 swaps",
   hybrid:"50% filament + 50% swaps"
 };
@@ -148,6 +211,10 @@ let latestFilamentLabels=["Empty","Empty","Empty","Empty"];
 let pendingResetIdx=null;
 let pendingRestoreData=null;
 let pendingRestoreItems=[];
+
+function esc(s){
+  return String(s??"").replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
+}
 
 function showToast(msg,isErr=false){
   const el=document.getElementById("toast");
@@ -172,27 +239,72 @@ async function loadAll(){
   });
   const sbBtn=document.getElementById("sbBtn");
   if(sbBtn){sbBtn.textContent=sbRes.sidebar?"Sidebar Link: ON":"Sidebar Link: OFF";sbBtn.dataset.enabled=sbRes.sidebar?"1":"0";}
+
   const ptc=((klRes.result||{}).status||{}).print_task_config||{};
   const ftypes=ptc.filament_type||[],fexist=ptc.filament_exist||[];
-  const order=NAMES.map((n,i)=>({i,score:Number((latestTools[n]||{}).score||0)}))
-    .sort((a,b)=>a.score-b.score||a.i-b.i);
-  const rankOf={};
-  order.forEach((item,r)=>{rankOf[item.i]=r;});
-  const g=document.getElementById("grid"); g.innerHTML="";
-  NAMES.forEach((n,i)=>{
+
+  const ranked=NAMES.map((n,i)=>{
     const d=latestTools[n]||{};
-    const r=rankOf[i];
-    const fInfo=fexist[i]?(ftypes[i]||"Loaded"):"Empty";
-    latestFilamentLabels[i]=fInfo;
+    const loaded=Boolean(fexist[i]);
+    const mat=loaded?(ftypes[i]||"Loaded"):"Empty";
+    latestFilamentLabels[i]=mat;
+    return {
+      i,
+      n,
+      d,
+      loaded,
+      mat,
+      score:Number(d.score||0)
+    };
+  }).sort((a,b)=>a.score-b.score||a.i-b.i);
+
+  const maxScore=ranked.reduce((mx,item)=>Math.max(mx,item.score),0);
+
+  const bestLoaded=ranked.find(item=>item.loaded);
+  const pick=bestLoaded||ranked[0];
+  const pickText=document.getElementById("pickText");
+  const pickHint=document.getElementById("pickHint");
+  if(pick){
+    const mStr=(Number(pick.d.filament_mm||0)/1000).toFixed(1);
+    const swStr=Number(pick.d.switch_count||0);
+    const suffix=bestLoaded?"Lowest Wear":`Lowest Wear · No filament loaded`;
+    pickText.innerHTML=`Best Pick for Single-Color Print: <strong>T${pick.i} (${esc(pick.mat)})</strong> — ${esc(suffix)} (${pick.score.toFixed(2)} pts, ${mStr} m, ${swStr} swaps)`;
+    pickHint.textContent=`Mode: ${MODE_HINTS[mode]||mode}`;
+  }
+
+  const g=document.getElementById("grid");
+  g.innerHTML="";
+  ranked.forEach((item,r)=>{
+    const {i,d,mat,score}=item;
+    const pct=maxScore>0?Math.round((score/maxScore)*100):0;
     const hwId=String(d.hardware_id||"Unknown").replace(/[^A-Za-z0-9_-]/g,"");
+    const meters=(Number(d.filament_mm||0)/1000).toFixed(1);
+    const grams=Number(d.filament_g||0).toFixed(0);
+    const swaps=Number(d.switch_count||0);
+
     const c=document.createElement("div");
     c.className="card rank-"+r;
-    c.innerHTML=`<div class="row"><strong>T${i} (${fInfo})</strong><span class="badge rank-${r}">${RANKS[r]}</span></div>
-      <div class="row"><span class="muted">Wear Score <span class="sub-note">(${MODE_HINTS[mode]||""})</span></span><strong>${Number(d.score||0).toFixed(2)}</strong></div>
-      <div class="row"><span class="muted">Filament</span><span>${(Number(d.filament_mm||0)/1000).toFixed(2)} m (${Number(d.filament_g||0).toFixed(0)} g)</span></div>
-      <div class="row"><span class="muted">Dock Swaps</span><span>${d.switch_count||0}</span></div>
-      <div class="row"><span class="muted">ID</span><span class="hw-id" title="Hardware Serial ID">${hwId}</span></div>
-      <div class="row" style="margin-top:10px;justify-content:flex-end"><button onclick="openResetModal(${i})">Reset T${i}</button></div>`;
+    c.innerHTML=`
+      <div class="card-top">
+        <div>
+          <div class="slot-title">T${i}</div>
+          <span class="slot-mat">${esc(mat)}</span>
+        </div>
+        <span class="badge rank-${r}">${RANKS[r]}</span>
+      </div>
+      <div class="score-block">
+        <div class="score-row">
+          <div class="score-val">${score.toFixed(2)}<span class="score-unit">pts</span></div>
+          <span class="score-pct rank-${r}" title="Relative to highest-wear toolhead">${pct}%</span>
+        </div>
+        <div class="bar-track"><div class="bar-fill rank-${r}" style="width:${pct}%"></div></div>
+      </div>
+      <div class="stats">
+        <div class="stat-row"><span class="muted">Filament</span><span>${meters} m (${grams} g)</span></div>
+        <div class="stat-row"><span class="muted">Dock Swaps</span><span>${swaps}</span></div>
+        <div class="stat-row"><span class="muted">ID</span><span class="hw-id" title="${esc(hwId)}">${esc(hwId)}</span></div>
+      </div>
+      <button class="btn-reset-card" onclick="openResetModal(${i})">Reset T${i}</button>`;
     g.appendChild(c);
   });
 }
@@ -214,7 +326,7 @@ function openBackupModal(){
     row.className="check-row";
     row.innerHTML=`<span class="check-left">
         <input type="checkbox" class="bk-tool-cb" value="${i}" onchange="updateBackupBtn()">
-        <span><strong>T${i} (${latestFilamentLabels[i]})</strong><br><span class="hw-id">${hwId}</span></span>
+        <span><strong>T${i} (${esc(latestFilamentLabels[i])})</strong><br><span class="hw-id">${esc(hwId)}</span></span>
       </span>
       <span class="sub-note">${meters} m / ${swaps} swaps</span>`;
     list.appendChild(row);
@@ -343,7 +455,7 @@ function handleRestoreFile(ev){
         row.className="check-row";
         row.innerHTML=`<span class="check-left">
             <input type="checkbox" class="rs-item-cb" value="${idx}" checked onchange="updateRestoreState()">
-            <span class="hw-id">${item.label}</span>
+            <span class="hw-id">${esc(item.label)}</span>
           </span>
           <span class="sub-note">${m} m / ${sw} swaps</span>`;
         meta.appendChild(row);

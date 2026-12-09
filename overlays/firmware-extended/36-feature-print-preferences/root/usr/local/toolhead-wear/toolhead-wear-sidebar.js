@@ -21,8 +21,13 @@
     'M12,3C10.73,3 9.6,3.8 9.18,5H3V7H4.95L2,14C1.53,16 3,17 5.5,17C8,17 9.56,16 9,14L6.05,7H9.17C9.5,7.85 10.15,8.5 11,8.83V19H2V21H22V19H13V8.82C13.85,8.5 14.5,7.85 14.82,7H17.95L15,14C14.53,16 16,17 18.5,17C21,17 22.56,16 22,14L19.05,7H21V5H14.83C14.4,3.8 13.27,3 12,3M12,5A1,1 0 0,1 13,6A1,1 0 0,1 12,7A1,1 0 0,1 11,6A1,1 0 0,1 12,5M5.5,10.25L7,14H4L5.5,10.25M18.5,10.25L20,14H17L18.5,10.25Z';
   const DRAG_PATH =
     'M9,3H11V5H9V3M13,3H15V5H13V3M9,7H11V9H9V7M13,7H15V9H13V7M9,11H11V13H9V11M13,11H15V13H13V11M9,15H11V17H9V15M13,15H15V17H13V15M9,19H11V21H9V19M13,19H15V21H13V19Z';
+  const CHK_ON_PATH =
+    'M19,3H5C3.89,3 3,3.89 3,5V19A2,2 0 0,0 5,21H19A2,2 0 0,0 21,19V5C21,3.89 20.1,3 19,3M10,17L5,12L6.41,10.59L10,14.17L17.59,6.58L19,8L10,17Z';
+  const CHK_OFF_PATH =
+    'M19,3H5C3.89,3 3,3.89 3,5V19A2,2 0 0,0 5,21H19A2,2 0 0,0 21,19V5C21,3.89 20.1,3 19,3M19,5V19H5V5H19Z';
 
   let rafPending = false;
+  let isMutating = false;
   let isDraggingCard = false;
   let isDraggingSetting = false;
   let pendingDrop = null;
@@ -298,61 +303,13 @@
         transition: width 0.25s ease;
       }
       #${SETTINGS_ITEM_ID} {
-        display: flex;
-        align-items: center;
-        justify-content: space-between;
-        padding: 0 16px 0 8px;
-        min-height: 48px;
         cursor: grab;
         user-select: none;
-        box-sizing: border-box;
-      }
-      #${SETTINGS_ITEM_ID}:hover {
-        background: rgba(255,255,255,0.04);
+        white-space: nowrap;
       }
       #${SETTINGS_ITEM_ID}:active { cursor: grabbing; }
-      #${SETTINGS_ITEM_ID} .thw-set-left {
-        display: inline-flex;
-        align-items: center;
-        min-width: 0;
-        font-size: 0.9375rem;
-        color: #fff;
-      }
-      #${SETTINGS_ITEM_ID} .thw-set-grip {
-        width: 24px;
-        height: 24px;
-        fill: rgba(255,255,255,0.7);
-        margin-right: 6px;
-        flex-shrink: 0;
-      }
-      #${SETTINGS_ITEM_ID} .thw-set-icon {
-        width: 24px;
-        height: 24px;
-        fill: rgba(255,255,255,0.85);
-        margin-right: 12px;
-        flex-shrink: 0;
-      }
-      #${SETTINGS_ITEM_ID} .thw-set-chk {
-        display: inline-flex;
-        align-items: center;
-        justify-content: center;
-        width: 24px;
-        height: 24px;
-        padding: 0;
-        margin: 0;
-        border: 0;
-        background: transparent;
+      #${SETTINGS_ITEM_ID} .thw-chk-hit {
         cursor: pointer;
-        flex-shrink: 0;
-      }
-      #${SETTINGS_ITEM_ID} .thw-set-chk svg {
-        width: 24px;
-        height: 24px;
-        fill: rgba(255,255,255,0.7);
-        transition: fill 0.15s ease;
-      }
-      #${SETTINGS_ITEM_ID} .thw-set-chk.checked svg {
-        fill: #2196f3;
       }
     `;
     document.head.appendChild(st);
@@ -679,10 +636,23 @@
     refreshCardData();
   }
 
-  function hasWidgetText(el, resetBtn) {
-    if (!el || (resetBtn && el.contains(resetBtn))) return false;
+  function countWidgetMatches(el) {
     const txt = (el.textContent || '').toUpperCase();
-    return KNOWN_WIDGETS.some(w => txt.includes(w));
+    let n = 0;
+    for (const w of KNOWN_WIDGETS) {
+      if (txt.includes(w)) n++;
+    }
+    return n;
+  }
+
+  function findNativeSettingsRows(rootEl) {
+    const all = Array.from(rootEl.querySelectorAll('div, li, label'));
+    const candidates = all.filter(el => {
+      if (el.id === SETTINGS_ITEM_ID || el.closest('#' + SETTINGS_ITEM_ID)) return false;
+      if (el.querySelectorAll('svg').length < 2) return false;
+      return countWidgetMatches(el) === 1;
+    });
+    return candidates.filter(el => !candidates.some(other => other !== el && el.contains(other)));
   }
 
   function findSettingsColumns(dialog, resetBtn) {
@@ -690,22 +660,19 @@
     for (const row of rows) {
       if (resetBtn && row.contains(resetBtn)) continue;
       const cols = Array.from(row.children).filter(
-        el => el.className && /\bcol-/.test(el.className) && hasWidgetText(el, resetBtn)
+        el => el.className && /\bcol-/.test(el.className) && countWidgetMatches(el) >= 1
       );
       if (cols.length >= 1) return cols;
     }
     return [];
   }
 
-  function findWidgetListBox(colEl) {
-    const card = colEl.querySelector('.v-card, .v-sheet') || colEl;
-    const kids = Array.from(card.children).filter(
-      el => el.id !== SETTINGS_ITEM_ID && el.id !== SETTINGS_DROP_ID
-    );
-    if (kids.length === 1 && kids[0].children.length >= 1 && hasWidgetText(kids[0], null)) {
-      return kids[0];
+  function findColumnListContainer(colEl) {
+    const rows = findNativeSettingsRows(colEl);
+    if (rows.length > 0 && rows[0].parentElement) {
+      return rows[0].parentElement;
     }
-    return card;
+    return colEl.querySelector('.v-card, .v-sheet') || colEl;
   }
 
   function getSettingsRowLabel(rowEl) {
@@ -714,6 +681,73 @@
       .map(el => (el.children.length === 0 ? el.textContent.trim() : ''))
       .filter(Boolean);
     return (leafTexts[0] || rowEl.textContent || '').trim().split('\n')[0].trim();
+  }
+
+  function syncClonedCheckboxVisual(item, checked) {
+    if (!item) return;
+    const svgs = item.querySelectorAll('svg');
+    const chkSvg = svgs[svgs.length - 1];
+    if (!chkSvg) return;
+    const path = chkSvg.querySelector('path');
+    if (path) {
+      const targetD = checked ? CHK_ON_PATH : CHK_OFF_PATH;
+      if (path.getAttribute('d') !== targetD) path.setAttribute('d', targetD);
+    }
+    const iconWrap = chkSvg.closest('.v-icon') || chkSvg.parentElement;
+    if (iconWrap) {
+      iconWrap.classList.toggle('primary--text', Boolean(checked));
+    }
+  }
+
+  function buildClonedSettingsItem(templateRow) {
+    const item = templateRow.cloneNode(true);
+    item.id = SETTINGS_ITEM_ID;
+    item.draggable = true;
+
+    const svgs = item.querySelectorAll('svg');
+    if (svgs.length >= 2) {
+      svgs[1].setAttribute('viewBox', '0 0 24 24');
+      svgs[1].innerHTML = `<path d="${ICON_PATH}"></path>`;
+    }
+
+    const leaves = Array.from(item.querySelectorAll('span, div, label')).filter(
+      el => el.children.length === 0 && el.textContent.trim().length > 0
+    );
+    if (leaves.length > 0) {
+      leaves[0].textContent = 'Toolhead Wear';
+      leaves[0].style.whiteSpace = 'nowrap';
+      if (leaves[0].parentElement) leaves[0].parentElement.style.whiteSpace = 'nowrap';
+    }
+
+    const chkSvg = svgs[svgs.length - 1];
+    const hitArea =
+      (chkSvg && (chkSvg.closest('.v-simple-checkbox, .v-input--selection-controls__input, .v-input') || chkSvg.parentElement)) ||
+      item;
+    hitArea.classList.add('thw-chk-hit');
+    hitArea.addEventListener('click', e => {
+      e.stopPropagation();
+      e.preventDefault();
+      const next = !uiPrefs.card;
+      syncClonedCheckboxVisual(item, next);
+      updateServerUiFlag({ card: next });
+    });
+
+    item.addEventListener('dragstart', e => {
+      isDraggingSetting = true;
+      if (e.dataTransfer) {
+        e.dataTransfer.effectAllowed = 'move';
+        e.dataTransfer.setData('text/plain', SETTINGS_ITEM_ID);
+      }
+    });
+
+    item.addEventListener('dragend', () => {
+      isDraggingSetting = false;
+      removeElById(SETTINGS_DROP_ID);
+      pendingSettingDrop = null;
+    });
+
+    syncClonedCheckboxVisual(item, uiPrefs.card);
+    return item;
   }
 
   function placeSettingItemInListBox(listBox, item, pos) {
@@ -735,24 +769,12 @@
         refEl = nxt;
       }
     }
+    if (refEl && getSettingsRowLabel(refEl).toUpperCase().includes('STATUS')) {
+      refEl = refEl.nextElementSibling;
+    }
     if (item.parentElement === listBox && item.nextElementSibling === refEl) return;
     if (refEl) listBox.insertBefore(item, refEl);
     else listBox.appendChild(item);
-  }
-
-  const CHK_ON_PATH =
-    'M19,3H5C3.89,3 3,3.89 3,5V19A2,2 0 0,0 5,21H19A2,2 0 0,0 21,19V5C21,3.89 20.1,3 19,3M10,17L5,12L6.41,10.59L10,14.17L17.59,6.58L19,8L10,17Z';
-  const CHK_OFF_PATH =
-    'M19,3H5C3.89,3 3,3.89 3,5V19A2,2 0 0,0 5,21H19A2,2 0 0,0 21,19V5C21,3.89 20.1,3 19,3M19,5V19H5V5H19Z';
-
-  function syncSettingsCheckboxVisual(item, checked) {
-    if (!item) return;
-    const btn = item.querySelector('.thw-set-chk');
-    if (!btn) return;
-    btn.classList.toggle('checked', Boolean(checked));
-    btn.setAttribute('aria-checked', checked ? 'true' : 'false');
-    const path = btn.querySelector('path');
-    if (path) path.setAttribute('d', checked ? CHK_ON_PATH : CHK_OFF_PATH);
   }
 
   function injectInterfaceSettingsOption() {
@@ -772,7 +794,7 @@
         } catch (_e) {}
         updateServerUiFlag({ card: true });
         setTimeout(() => {
-          syncSettingsCheckboxVisual(document.getElementById(SETTINGS_ITEM_ID), true);
+          syncClonedCheckboxVisual(document.getElementById(SETTINGS_ITEM_ID), true);
         }, 80);
       });
     }
@@ -780,50 +802,20 @@
     const listCols = findSettingsColumns(dialog, resetBtn);
     if (!listCols.length) return;
 
+    const allRows = findNativeSettingsRows(dialog);
+    const draggableTemplate = allRows.find(r => r.querySelectorAll('svg').length >= 3) || allRows[0];
+    if (!draggableTemplate) return;
+
     const pos = getSavedPos();
     const targetCol = listCols[Math.max(0, Math.min(Number(pos.col) || 0, listCols.length - 1))];
-    const listBox = findWidgetListBox(targetCol);
+    const listBox = findColumnListContainer(targetCol);
 
     let item = document.getElementById(SETTINGS_ITEM_ID);
     if (!item) {
       injectStyles();
-      item = document.createElement('div');
-      item.id = SETTINGS_ITEM_ID;
-      item.draggable = true;
-      item.innerHTML = `
-        <span class="thw-set-left">
-          <svg class="thw-set-grip" viewBox="0 0 24 24"><path d="${DRAG_PATH}"></path></svg>
-          <svg class="thw-set-icon" viewBox="0 0 24 24"><path d="${ICON_PATH}"></path></svg>
-          <span class="thw-set-label">Toolhead Wear</span>
-        </span>
-        <button type="button" class="thw-set-chk ${uiPrefs.card ? 'checked' : ''}" role="checkbox" aria-checked="${uiPrefs.card ? 'true' : 'false'}" aria-label="Show Toolhead Wear card">
-          <svg viewBox="0 0 24 24"><path d="${uiPrefs.card ? CHK_ON_PATH : CHK_OFF_PATH}"></path></svg>
-        </button>
-      `;
-
-      const chkBtn = item.querySelector('.thw-set-chk');
-      chkBtn.addEventListener('click', e => {
-        e.stopPropagation();
-        const next = !uiPrefs.card;
-        syncSettingsCheckboxVisual(item, next);
-        updateServerUiFlag({ card: next });
-      });
-
-      item.addEventListener('dragstart', e => {
-        isDraggingSetting = true;
-        if (e.dataTransfer) {
-          e.dataTransfer.effectAllowed = 'move';
-          e.dataTransfer.setData('text/plain', SETTINGS_ITEM_ID);
-        }
-      });
-
-      item.addEventListener('dragend', () => {
-        isDraggingSetting = false;
-        removeElById(SETTINGS_DROP_ID);
-        pendingSettingDrop = null;
-      });
+      item = buildClonedSettingsItem(draggableTemplate);
     } else {
-      syncSettingsCheckboxVisual(item, uiPrefs.card);
+      syncClonedCheckboxVisual(item, uiPrefs.card);
     }
 
     listCols.forEach((colEl, cIdx) => {
@@ -833,7 +825,7 @@
       colEl.addEventListener('dragover', e => {
         if (!isDraggingSetting) return;
         e.preventDefault();
-        const box = findWidgetListBox(colEl);
+        const box = findColumnListContainer(colEl);
         const rows = Array.from(box.children).filter(
           r => r.id !== SETTINGS_ITEM_ID && r.id !== SETTINGS_DROP_ID
         );
@@ -851,6 +843,10 @@
               : { col: cIdx, mode: 'before', target: label };
             break;
           }
+        }
+        if (beforeRow && getSettingsRowLabel(beforeRow).toUpperCase().includes('STATUS')) {
+          beforeRow = beforeRow.nextElementSibling;
+          newPos = { col: cIdx, mode: 'after', target: 'Status' };
         }
         if (!beforeRow && rows.length > 0) {
           newPos = { col: cIdx, mode: 'after', target: getSettingsRowLabel(rows[rows.length - 1]) };
@@ -877,75 +873,32 @@
 
     if (!isDraggingSetting) {
       placeSettingItemInListBox(listBox, item, pos);
-      const refRow = Array.from(listBox.children).find(
-        r => r.id !== SETTINGS_ITEM_ID && r.id !== SETTINGS_DROP_ID && r.querySelectorAll('svg').length >= 2
-      );
-      if (refRow) {
-        const boxRect = listBox.getBoundingClientRect();
-        const rowRect = refRow.getBoundingClientRect();
-        const svgs = refRow.querySelectorAll('svg');
-        const refGrip = svgs[0];
-        const gripRect = refGrip.getBoundingClientRect();
-        const iconRect = svgs[1].getBoundingClientRect();
-        const chkSvg = svgs.length >= 3 ? svgs[svgs.length - 1] : null;
-        const chkEl = chkSvg || refRow.querySelector('input[type="checkbox"], .v-input--selection-controls__input, .v-simple-checkbox');
-        const chkRect = chkEl ? chkEl.getBoundingClientRect() : null;
-
-        if (item.dataset.thwGripCloned !== '1' && refGrip) {
-          const curGrip = item.querySelector('.thw-set-grip');
-          const clonedGrip = refGrip.cloneNode(true);
-          clonedGrip.setAttribute('class', 'thw-set-grip');
-          if (curGrip) curGrip.replaceWith(clonedGrip);
-          item.dataset.thwGripCloned = '1';
-        }
-
-        if (boxRect.width > 0 && gripRect.width > 0 && iconRect.width > 0) {
-          const padL = Math.max(0, Math.round(gripRect.left - boxRect.left));
-          const padR = chkRect ? Math.max(0, Math.round(boxRect.right - chkRect.right)) : 16;
-          const gapGripIcon = Math.max(0, Math.round(iconRect.left - gripRect.right));
-          item.style.minHeight = `${Math.round(rowRect.height || 48)}px`;
-          item.style.paddingLeft = `${padL}px`;
-          item.style.paddingRight = `${padR}px`;
-
-          const gSvg = item.querySelector('.thw-set-grip');
-          const iSvg = item.querySelector('.thw-set-icon');
-          if (gSvg) {
-            gSvg.style.width = `${Math.round(gripRect.width)}px`;
-            gSvg.style.height = `${Math.round(gripRect.height)}px`;
-            gSvg.style.marginRight = `${gapGripIcon}px`;
-          }
-          if (iSvg) {
-            iSvg.style.width = `${Math.round(iconRect.width)}px`;
-            iSvg.style.height = `${Math.round(iconRect.height)}px`;
-          }
-          const refTextEl = Array.from(refRow.querySelectorAll('span, div, label')).find(
-            el => el.children.length === 0 && el.textContent.trim().length > 0
-          );
-          if (iSvg && refTextEl) {
-            const lblRect = refTextEl.getBoundingClientRect();
-            const gapIconLbl = Math.max(0, Math.round(lblRect.left - iconRect.right));
-            iSvg.style.marginRight = `${gapIconLbl}px`;
-          }
-        }
-      }
     }
   }
 
   function tick() {
     rafPending = false;
-    injectSidebarLink();
-    injectDashboardCard();
-    injectInterfaceSettingsOption();
+    if (isMutating) return;
+    isMutating = true;
+    try {
+      injectSidebarLink();
+      injectDashboardCard();
+      injectInterfaceSettingsOption();
+    } finally {
+      isMutating = false;
+    }
   }
 
   function scheduleTick() {
-    if (rafPending) return;
+    if (isMutating || rafPending) return;
     rafPending = true;
     requestAnimationFrame(tick);
   }
 
-  const observer = new MutationObserver(scheduleTick);
-  observer.observe(document.documentElement, { childList: true, subtree: true });
+  const observer = new MutationObserver(() => {
+    if (!isMutating) scheduleTick();
+  });
+  observer.observe(document.body || document.documentElement, { childList: true, subtree: true });
   window.addEventListener('DOMContentLoaded', scheduleTick);
   window.addEventListener('hashchange', scheduleTick);
   window.addEventListener('popstate', scheduleTick);

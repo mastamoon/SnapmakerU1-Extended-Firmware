@@ -243,7 +243,7 @@ async function loadAll(){
   const ptc=((klRes.result||{}).status||{}).print_task_config||{};
   const ftypes=ptc.filament_type||[],fexist=ptc.filament_exist||[];
 
-  const ranked=NAMES.map((n,i)=>{
+  const items=NAMES.map((n,i)=>{
     const d=latestTools[n]||{};
     const loaded=Boolean(fexist[i]);
     const mat=loaded?(ftypes[i]||"Loaded"):"Empty";
@@ -256,8 +256,11 @@ async function loadAll(){
       mat,
       score:Number(d.score||0)
     };
-  }).sort((a,b)=>a.score-b.score||a.i-b.i);
+  });
 
+  const ranked=[...items].sort((a,b)=>a.score-b.score||a.i-b.i);
+  const rankOf={};
+  ranked.forEach((item,r)=>{rankOf[item.i]=r;});
   const maxScore=ranked.reduce((mx,item)=>Math.max(mx,item.score),0);
 
   const bestLoaded=ranked.find(item=>item.loaded);
@@ -274,7 +277,8 @@ async function loadAll(){
 
   const g=document.getElementById("grid");
   g.innerHTML="";
-  ranked.forEach((item,r)=>{
+  items.forEach(item=>{
+    const r=rankOf[item.i];
     const {i,d,mat,score}=item;
     const pct=maxScore>0?Math.round((score/maxScore)*100):0;
     const hwId=String(d.hardware_id||"Unknown").replace(/[^A-Za-z0-9_-]/g,"");

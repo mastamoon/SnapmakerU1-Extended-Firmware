@@ -1,9 +1,10 @@
 #!/usr/bin/env python3
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
-import json, os, signal, subprocess, sys, threading, time, urllib.request
+import json, os, re, signal, subprocess, sys, threading, time, urllib.request
 
 MOONRAKER = "http://127.0.0.1:7125"
 PDIR = "/oem/printer_data/config/persistent"
+PRINTER_CFG = "/oem/printer_data/config/printer.cfg"
 FLAG_FILE = "/oem/printer_data/config/extended/toolhead_wear_balance.enabled"
 SIDEBAR_FILE = "/oem/printer_data/config/extended/toolhead_wear_sidebar.enabled"
 SIDEBAR_CONF_SRC = "/usr/local/toolhead-wear/nginx-sidebar.conf"
@@ -11,6 +12,15 @@ SIDEBAR_CONF_DST = "/etc/nginx/fluidd.d/toolhead-wear-sidebar.conf"
 
 MAINSAIL_INDEX = "/home/lava/mainsail/index.html"
 SIDEBAR_SCRIPT_TAG = "<script defer src=\"/toolhead-wear-sidebar.js\"></script>"
+
+BY_ID_DIR = "/dev/serial/by-id"
+DEFAULT_SLOT_PATHS = {
+    "extruder": "/dev/serial/by-path/platform-xhci-hcd.0.auto-usb-0:1.3:1.0",
+    "extruder1": "/dev/serial/by-path/platform-xhci-hcd.0.auto-usb-0:1.4:1.0",
+    "extruder2": "/dev/serial/by-path/platform-xhci-hcd.0.auto-usb-0:1.2:1.0",
+    "extruder3": "/dev/serial/by-path/platform-xhci-hcd.0.auto-usb-0:1.1:1.0",
+}
+MCU_TO_TOOL = {"e0": "extruder", "e1": "extruder1", "e2": "extruder2", "e3": "extruder3"}
 
 def _sync_mainsail_index(enabled):
     if not os.path.exists(MAINSAIL_INDEX):
@@ -55,11 +65,12 @@ def sync_sidebar_conf(enabled):
             os.remove(SIDEBAR_CONF_DST)
         _sync_mainsail_index(False)
     threading.Timer(0.2, _reload_nginx).start()
+
 WEAR_FILE = os.path.join(PDIR, "toolhead_wear.json")
 SW_FILE = os.path.join(PDIR, "extruder_switch_recorder.json")
 TOOLS = ["extruder", "extruder1", "extruder2", "extruder3"]
 LOCK = threading.Lock()
-STATE = {"version": 1, "seeded_from_history": False, "updated_at": None, "tools": {}}
+STATE = {"version": 2, "seeded_from_history": False, "updated_at": None, "tools": {}, "hardware": {}, "slot_hardware": {}}
 RUNNING = True
 
 def on_sig(_s, _f):
@@ -83,6 +94,81 @@ def blank_tool():
 def wear_score(d):
     return round(float(d.get("filament_mm") or 0)/100000.0, 3)
 
+def _get_slot_serial_paths():
+    paths = dict(DEFAULT_SLOT_PATHS)
+    if not os.path.exists(PRINTER_CFG):
+        return paths
+    cur_tool = None
+    try:
+        with open(PRINTER_CFG, "r", encoding="utf-8", errors="ignore") as f:
+            for raw in f:
+                line = raw.strip()
+                if not line or line.startswith("#"):
+                    continue
+                if line.startswith("[") and line.endswith("]"):
+                    sec = line[1:-1].strip()
+                    parts = sec.split()
+                    cur_tool = MCU_TO_TOOL.get(parts[1]) if len(parts) == 2 and parts[0] == "mcu" else None
+                elif cur_tool and line.startswith("serial:"):
+                    paths[cur_tool] = line.split(":", 1)[1].strip()
+    except Exception:
+        pass
+    return paths
+
+def _extract_hw_id(by_id_name):
+    m = re.search(r"_([0-9A-Fa-f]{12,})-if\d+$", by_id_name)
+    return m.group(1).upper() if m else by_id_name
+
+def detect_hardware_map():
+    tty_to_hwid = {}
+    if os.path.isdir(BY_ID_DIR):
+        try:
+            for name in os.listdir(BY_ID_DIR):
+                full = os.path.join(BY_ID_DIR, name)
+                if os.path.exists(full):
+                    tty_to_hwid[os.path.realpath(full)] = _extract_hw_id(name)
+        except Exception:
+            pass
+    slot_paths = _get_slot_serial_paths()
+    result = {}
+    for t in TOOLS:
+        p = slot_paths.get(t)
+        if p and os.path.exists(p):
+            hw = tty_to_hwid.get(os.path.realpath(p))
+            if hw:
+                result[t] = hw
+    return result
+
+def bind_hardware(st, hw_map):
+    changed = False
+    st.setdefault("hardware", {})
+    st.setdefault("slot_hardware", {})
+    for t in TOOLS:
+        hw = hw_map.get(t)
+        if not hw:
+            continue
+        prev_hw = st["slot_hardware"].get(t)
+        if hw not in st["hardware"]:
+            # Migrate existing slot stats on first-ever bind; otherwise start fresh at 0
+            if prev_hw is None and any(st["tools"][t].get(k, 0) for k in ("filament_mm", "active_print_seconds", "heated_seconds")):
+                rec = blank_tool()
+                rec.update(st["tools"][t])
+            else:
+                rec = blank_tool()
+            rec["last_slot"] = t
+            st["hardware"][hw] = rec
+            changed = True
+        else:
+            if st["hardware"][hw].get("last_slot") != t:
+                st["hardware"][hw]["last_slot"] = t
+                changed = True
+        if prev_hw != hw:
+            st["slot_hardware"][t] = hw
+            changed = True
+        # Point active slot directly to the hardware record
+        st["tools"][t] = st["hardware"][hw]
+    return changed
+
 def seed_history(st):
     try:
         jobs = (get_json(f"{MOONRAKER}/server/history/list?limit=2000").get("result") or {}).get("jobs") or []
@@ -102,18 +188,40 @@ def seed_history(st):
     return True
 
 def load_state():
-    st = {"version": 1, "seeded_from_history": False, "updated_at": None, "tools": {t: blank_tool() for t in TOOLS}}
+    st = {
+        "version": 2,
+        "seeded_from_history": False,
+        "updated_at": None,
+        "tools": {t: blank_tool() for t in TOOLS},
+        "hardware": {},
+        "slot_hardware": {},
+    }
     if os.path.exists(WEAR_FILE):
         try:
             d = json.load(open(WEAR_FILE, "r", encoding="utf-8"))
             st["seeded_from_history"] = bool(d.get("seeded_from_history"))
             for t in TOOLS:
-                if isinstance((d.get("tools") or {}).get(t), dict): st["tools"][t].update(d["tools"][t])
-        except Exception: pass
+                if isinstance((d.get("tools") or {}).get(t), dict):
+                    st["tools"][t].update(d["tools"][t])
+            if isinstance(d.get("hardware"), dict):
+                for hw, rec in d["hardware"].items():
+                    if isinstance(rec, dict):
+                        base = blank_tool()
+                        base.update(rec)
+                        st["hardware"][hw] = base
+            if isinstance(d.get("slot_hardware"), dict):
+                st["slot_hardware"].update(d["slot_hardware"])
+        except Exception:
+            pass
     if not st["seeded_from_history"]:
         for _ in range(15):
             if not RUNNING or (seed_history(st) and not save_json(WEAR_FILE, st)): break
             time.sleep(2.0)
+    if bind_hardware(st, detect_hardware_map()):
+        try:
+            save_json(WEAR_FILE, st)
+        except Exception:
+            pass
     return st
 
 def sync_sw(st):
@@ -143,6 +251,7 @@ class Handler(BaseHTTPRequestHandler):
             out = json.loads(json.dumps(STATE))
         for t in TOOLS:
             out["tools"][t]["score"] = wear_score(out["tools"][t])
+            out["tools"][t]["hardware_id"] = out.get("slot_hardware", {}).get(t)
         out["enabled"] = os.path.exists(FLAG_FILE)
         self._send(200, out)
     def do_POST(self):
@@ -164,8 +273,14 @@ class Handler(BaseHTTPRequestHandler):
         if self.path.startswith("/api/reset"):
             idx = int(body.get("tool", -1))
             if 0 <= idx < 4:
+                t = TOOLS[idx]
                 with LOCK:
-                    STATE["tools"][TOOLS[idx]] = blank_tool()
+                    fresh = blank_tool()
+                    hw = STATE.get("slot_hardware", {}).get(t)
+                    if hw:
+                        fresh["last_slot"] = t
+                        STATE["hardware"][hw] = fresh
+                    STATE["tools"][t] = fresh
                     STATE["updated_at"] = int(time.time())
                     save_json(WEAR_FILE, STATE)
                 return self._send(200, {"ok": True})
@@ -179,13 +294,18 @@ def main():
         STATE = load_state()
         sync_sw(STATE)
     ThreadingHTTPServer.allow_reuse_address = True
-    ThreadingHTTPServer.allow_reuse_address = True
     srv = ThreadingHTTPServer(("127.0.0.1", 9095), Handler)
     threading.Thread(target=srv.serve_forever, daemon=True).start()
-    last_e, t0, tsave, dirty = {}, time.monotonic(), time.monotonic(), True
+    last_e, t0, tsave, thw, dirty = {}, time.monotonic(), time.monotonic(), time.monotonic(), True
     while RUNNING:
         now = time.monotonic()
         dt, t0 = max(0.0, min(now - t0, 10.0)), now
+        if (now - thw) >= 10.0:
+            thw = now
+            hw_map = detect_hardware_map()
+            with LOCK:
+                if bind_hardware(STATE, hw_map):
+                    dirty = True
         try:
             s = (get_json(f"{MOONRAKER}/printer/objects/query?print_stats&toolhead&{'&'.join(TOOLS)}").get("result") or {}).get("status") or {}
             printing = (s.get("print_stats") or {}).get("state") == "printing"

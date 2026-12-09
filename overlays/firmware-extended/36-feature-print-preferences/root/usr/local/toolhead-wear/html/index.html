@@ -19,6 +19,7 @@
   .card.rank-3{border-color:var(--r3);}
   .row{display:flex;justify-content:space-between;align-items:center;margin:6px 0;font-size:.9rem;}
   .muted{color:var(--muted);}
+  .hw-id{font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:.72rem;color:var(--fg);}
   .badge{font-size:.75rem;padding:2px 8px;border-radius:999px;background:#1f2937;border:1px solid currentColor;}
   .badge.rank-0{color:var(--r0);}
   .badge.rank-1{color:var(--r1);}
@@ -60,12 +61,14 @@ async function loadAll(){
     const d=stRes.tools[n]||{};
     const r=rankOf[i];
     const fInfo=fexist[i]?(ftypes[i]||"Loaded"):"Empty";
+    const hwId=String(d.hardware_id||"Unknown").replace(/[^A-Za-z0-9_-]/g,"");
     const c=document.createElement("div");
     c.className="card rank-"+r;
     c.innerHTML=`<div class="row"><strong>T${i} (${fInfo})</strong><span class="badge rank-${r}">${RANKS[r]}</span></div>
       <div class="row"><span class="muted">Wear Score</span><strong>${Number(d.score||0).toFixed(2)}</strong></div>
       <div class="row"><span class="muted">Filament</span><span>${(Number(d.filament_mm||0)/1000).toFixed(2)} m (${Number(d.filament_g||0).toFixed(0)} g)</span></div>
       <div class="row"><span class="muted">Dock Swaps</span><span>${d.switch_count||0}</span></div>
+      <div class="row"><span class="muted">ID</span><span class="hw-id" title="Hardware Serial ID">${hwId}</span></div>
       <div class="row" style="margin-top:10px;justify-content:flex-end"><button onclick="resetTool(${i})">Reset T${i}</button></div>`;
     g.appendChild(c);
   });

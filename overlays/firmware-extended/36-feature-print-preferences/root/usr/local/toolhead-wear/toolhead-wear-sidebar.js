@@ -301,10 +301,11 @@
         display: flex;
         align-items: center;
         justify-content: space-between;
-        padding: 10px 16px;
-        min-height: 44px;
+        padding: 0 16px 0 8px;
+        min-height: 48px;
         cursor: grab;
         user-select: none;
+        box-sizing: border-box;
       }
       #${SETTINGS_ITEM_ID}:hover {
         background: rgba(255,255,255,0.04);
@@ -313,22 +314,45 @@
       #${SETTINGS_ITEM_ID} .thw-set-left {
         display: inline-flex;
         align-items: center;
-        gap: 12px;
-        font-size: 0.92rem;
+        min-width: 0;
+        font-size: 0.9375rem;
         color: #fff;
       }
-      #${SETTINGS_ITEM_ID} svg {
-        width: 20px;
-        height: 20px;
-        fill: rgba(255,255,255,0.75);
+      #${SETTINGS_ITEM_ID} .thw-set-grip {
+        width: 24px;
+        height: 24px;
+        fill: rgba(255,255,255,0.7);
+        margin-right: 6px;
         flex-shrink: 0;
       }
-      #${SETTINGS_ITEM_ID} input[type="checkbox"] {
-        width: 18px;
-        height: 18px;
-        accent-color: #2196f3;
+      #${SETTINGS_ITEM_ID} .thw-set-icon {
+        width: 24px;
+        height: 24px;
+        fill: rgba(255,255,255,0.85);
+        margin-right: 12px;
+        flex-shrink: 0;
+      }
+      #${SETTINGS_ITEM_ID} .thw-set-chk {
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        width: 24px;
+        height: 24px;
+        padding: 0;
+        margin: 0;
+        border: 0;
+        background: transparent;
         cursor: pointer;
         flex-shrink: 0;
+      }
+      #${SETTINGS_ITEM_ID} .thw-set-chk svg {
+        width: 24px;
+        height: 24px;
+        fill: rgba(255,255,255,0.7);
+        transition: fill 0.15s ease;
+      }
+      #${SETTINGS_ITEM_ID} .thw-set-chk.checked svg {
+        fill: #2196f3;
       }
     `;
     document.head.appendChild(st);
@@ -716,6 +740,21 @@
     else listBox.appendChild(item);
   }
 
+  const CHK_ON_PATH =
+    'M19,3H5C3.89,3 3,3.89 3,5V19A2,2 0 0,0 5,21H19A2,2 0 0,0 21,19V5C21,3.89 20.1,3 19,3M10,17L5,12L6.41,10.59L10,14.17L17.59,6.58L19,8L10,17Z';
+  const CHK_OFF_PATH =
+    'M19,3H5C3.89,3 3,3.89 3,5V19A2,2 0 0,0 5,21H19A2,2 0 0,0 21,19V5C21,3.89 20.1,3 19,3M19,5V19H5V5H19Z';
+
+  function syncSettingsCheckboxVisual(item, checked) {
+    if (!item) return;
+    const btn = item.querySelector('.thw-set-chk');
+    if (!btn) return;
+    btn.classList.toggle('checked', Boolean(checked));
+    btn.setAttribute('aria-checked', checked ? 'true' : 'false');
+    const path = btn.querySelector('path');
+    if (path) path.setAttribute('d', checked ? CHK_ON_PATH : CHK_OFF_PATH);
+  }
+
   function injectInterfaceSettingsOption() {
     const dialog = document.querySelector('.v-dialog--active');
     if (!dialog) return;
@@ -733,8 +772,7 @@
         } catch (_e) {}
         updateServerUiFlag({ card: true });
         setTimeout(() => {
-          const cb = document.querySelector(`#${SETTINGS_ITEM_ID} input[type="checkbox"]`);
-          if (cb) cb.checked = true;
+          syncSettingsCheckboxVisual(document.getElementById(SETTINGS_ITEM_ID), true);
         }, 80);
       });
     }
@@ -754,16 +792,21 @@
       item.draggable = true;
       item.innerHTML = `
         <span class="thw-set-left">
-          <svg viewBox="0 0 24 24"><path d="${DRAG_PATH}"></path></svg>
-          <svg viewBox="0 0 24 24"><path d="${ICON_PATH}"></path></svg>
-          <span>Toolhead Wear</span>
+          <svg class="thw-set-grip" viewBox="0 0 24 24"><path d="${DRAG_PATH}"></path></svg>
+          <svg class="thw-set-icon" viewBox="0 0 24 24"><path d="${ICON_PATH}"></path></svg>
+          <span class="thw-set-label">Toolhead Wear</span>
         </span>
-        <input type="checkbox" ${uiPrefs.card ? 'checked' : ''} aria-label="Show Toolhead Wear card">
+        <button type="button" class="thw-set-chk ${uiPrefs.card ? 'checked' : ''}" role="checkbox" aria-checked="${uiPrefs.card ? 'true' : 'false'}" aria-label="Show Toolhead Wear card">
+          <svg viewBox="0 0 24 24"><path d="${uiPrefs.card ? CHK_ON_PATH : CHK_OFF_PATH}"></path></svg>
+        </button>
       `;
 
-      const cb = item.querySelector('input[type="checkbox"]');
-      cb.addEventListener('change', () => {
-        updateServerUiFlag({ card: cb.checked });
+      const chkBtn = item.querySelector('.thw-set-chk');
+      chkBtn.addEventListener('click', e => {
+        e.stopPropagation();
+        const next = !uiPrefs.card;
+        syncSettingsCheckboxVisual(item, next);
+        updateServerUiFlag({ card: next });
       });
 
       item.addEventListener('dragstart', e => {
@@ -780,8 +823,7 @@
         pendingSettingDrop = null;
       });
     } else {
-      const cb = item.querySelector('input[type="checkbox"]');
-      if (cb && cb.checked !== uiPrefs.card) cb.checked = uiPrefs.card;
+      syncSettingsCheckboxVisual(item, uiPrefs.card);
     }
 
     listCols.forEach((colEl, cIdx) => {
@@ -835,6 +877,57 @@
 
     if (!isDraggingSetting) {
       placeSettingItemInListBox(listBox, item, pos);
+      const refRow = Array.from(listBox.children).find(
+        r => r.id !== SETTINGS_ITEM_ID && r.id !== SETTINGS_DROP_ID && r.querySelectorAll('svg').length >= 2
+      );
+      if (refRow) {
+        const boxRect = listBox.getBoundingClientRect();
+        const rowRect = refRow.getBoundingClientRect();
+        const svgs = refRow.querySelectorAll('svg');
+        const refGrip = svgs[0];
+        const gripRect = refGrip.getBoundingClientRect();
+        const iconRect = svgs[1].getBoundingClientRect();
+        const chkSvg = svgs.length >= 3 ? svgs[svgs.length - 1] : null;
+        const chkEl = chkSvg || refRow.querySelector('input[type="checkbox"], .v-input--selection-controls__input, .v-simple-checkbox');
+        const chkRect = chkEl ? chkEl.getBoundingClientRect() : null;
+
+        if (item.dataset.thwGripCloned !== '1' && refGrip) {
+          const curGrip = item.querySelector('.thw-set-grip');
+          const clonedGrip = refGrip.cloneNode(true);
+          clonedGrip.setAttribute('class', 'thw-set-grip');
+          if (curGrip) curGrip.replaceWith(clonedGrip);
+          item.dataset.thwGripCloned = '1';
+        }
+
+        if (boxRect.width > 0 && gripRect.width > 0 && iconRect.width > 0) {
+          const padL = Math.max(0, Math.round(gripRect.left - boxRect.left));
+          const padR = chkRect ? Math.max(0, Math.round(boxRect.right - chkRect.right)) : 16;
+          const gapGripIcon = Math.max(0, Math.round(iconRect.left - gripRect.right));
+          item.style.minHeight = `${Math.round(rowRect.height || 48)}px`;
+          item.style.paddingLeft = `${padL}px`;
+          item.style.paddingRight = `${padR}px`;
+
+          const gSvg = item.querySelector('.thw-set-grip');
+          const iSvg = item.querySelector('.thw-set-icon');
+          if (gSvg) {
+            gSvg.style.width = `${Math.round(gripRect.width)}px`;
+            gSvg.style.height = `${Math.round(gripRect.height)}px`;
+            gSvg.style.marginRight = `${gapGripIcon}px`;
+          }
+          if (iSvg) {
+            iSvg.style.width = `${Math.round(iconRect.width)}px`;
+            iSvg.style.height = `${Math.round(iconRect.height)}px`;
+          }
+          const refTextEl = Array.from(refRow.querySelectorAll('span, div, label')).find(
+            el => el.children.length === 0 && el.textContent.trim().length > 0
+          );
+          if (iSvg && refTextEl) {
+            const lblRect = refTextEl.getBoundingClientRect();
+            const gapIconLbl = Math.max(0, Math.round(lblRect.left - iconRect.right));
+            iSvg.style.marginRight = `${gapIconLbl}px`;
+          }
+        }
+      }
     }
   }
 

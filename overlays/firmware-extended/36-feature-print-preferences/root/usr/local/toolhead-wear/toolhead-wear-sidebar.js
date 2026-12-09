@@ -648,13 +648,16 @@
   function findSettingsColumns(dialog, resetBtn) {
     const rows = Array.from(dialog.querySelectorAll('.row'));
     for (const row of rows) {
-      if (resetBtn && row.contains(resetBtn)) continue;
       const cols = Array.from(row.children).filter(
-        el => el.className && /\bcol-/.test(el.className) && countWidgetMatches(el) >= 1
+        el => el.className && /\bcol-/.test(el.className) && (!resetBtn || !el.contains(resetBtn)) && countWidgetMatches(el) >= 1
       );
       if (cols.length >= 1) return cols;
     }
-    return [];
+    const lists = Array.from(dialog.querySelectorAll('.v-list, .v-card, .v-sheet')).filter(
+      el => (!resetBtn || !el.contains(resetBtn)) && countWidgetMatches(el) >= 2
+    );
+    const deepest = lists.filter(el => !lists.some(other => other !== el && el.contains(other)));
+    return deepest.slice(0, 1);
   }
 
   function getNativeListItems(colEl) {
@@ -719,7 +722,12 @@
     if (leaves.length > 0) {
       leaves[0].textContent = 'Toolhead Wear';
       leaves[0].style.whiteSpace = 'nowrap';
-      if (leaves[0].parentElement) leaves[0].parentElement.style.whiteSpace = 'nowrap';
+      leaves[0].style.overflow = 'hidden';
+      leaves[0].style.textOverflow = 'ellipsis';
+      if (leaves[0].parentElement) {
+        leaves[0].parentElement.style.minWidth = '0';
+        leaves[0].parentElement.style.overflow = 'hidden';
+      }
     }
 
     const chkSvg = svgs[svgs.length - 1];
@@ -834,7 +842,8 @@
         );
         const line = ensureLineEl(SETTINGS_DROP_ID);
         let beforeRow = null;
-        let newPos = { col: cIdx, mode: 'bottom', target: '' };
+        const effectiveCol = listCols.length === 1 ? (getSavedPos().col || 0) : cIdx;
+        let newPos = { col: effectiveCol, mode: 'bottom', target: '' };
 
         for (let i = 0; i < rows.length; i++) {
           const rect = rows[i].getBoundingClientRect();
@@ -842,17 +851,17 @@
             beforeRow = rows[i];
             const label = getSettingsRowLabel(rows[i]);
             newPos = i === 0
-              ? { col: cIdx, mode: 'top', target: label }
-              : { col: cIdx, mode: 'before', target: label };
+              ? { col: effectiveCol, mode: 'top', target: label }
+              : { col: effectiveCol, mode: 'before', target: label };
             break;
           }
         }
         if (beforeRow && getSettingsRowLabel(beforeRow).toUpperCase().includes('STATUS')) {
           beforeRow = beforeRow.nextElementSibling;
-          newPos = { col: cIdx, mode: 'after', target: 'Status' };
+          newPos = { col: effectiveCol, mode: 'after', target: 'Status' };
         }
         if (!beforeRow && rows.length > 0) {
-          newPos = { col: cIdx, mode: 'after', target: getSettingsRowLabel(rows[rows.length - 1]) };
+          newPos = { col: effectiveCol, mode: 'after', target: getSettingsRowLabel(rows[rows.length - 1]) };
         }
         pendingSettingDrop = { box, beforeRow, newPos };
         if (beforeRow) box.insertBefore(line, beforeRow);

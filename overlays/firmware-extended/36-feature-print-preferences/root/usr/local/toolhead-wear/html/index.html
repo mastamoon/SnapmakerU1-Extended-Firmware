@@ -27,6 +27,16 @@
   .badge.rank-3{color:var(--r3);}
   button{background:#252b33;color:var(--fg);border:1px solid var(--border);border-radius:6px;padding:6px 12px;cursor:pointer;font-size:.85rem;}
   button:hover{opacity:.9;}
+  button:disabled{opacity:.5;cursor:not-allowed;}
+  .modal-backdrop{position:fixed;inset:0;background:rgba(0,0,0,.72);display:none;align-items:center;justify-content:center;padding:16px;z-index:1000;}
+  .modal-backdrop.open{display:flex;}
+  .modal{background:var(--card);border:1px solid var(--r3);border-radius:12px;max-width:420px;width:100%;padding:18px;box-shadow:0 12px 32px rgba(0,0,0,.55);}
+  .modal h2{margin:0 0 10px;font-size:1.05rem;color:#fca5a5;}
+  .modal p{margin:0 0 12px;font-size:.9rem;line-height:1.45;color:var(--fg);}
+  .modal-meta{background:#121417;border:1px solid var(--border);border-radius:8px;padding:10px 12px;margin-bottom:14px;font-size:.85rem;}
+  .modal-meta div{display:flex;justify-content:space-between;margin:4px 0;}
+  .modal-actions{display:flex;justify-content:flex-end;gap:10px;}
+  .btn-danger{background:#7f1d1d;border-color:var(--r3);color:#fff;font-weight:600;}
 </style>
 </head>
 <body>
@@ -39,26 +49,47 @@
   </div>
 </header>
 <div id="grid" class="grid"></div>
+
+<div id="resetModal" class="modal-backdrop" onclick="if(event.target===this)closeResetModal()">
+  <div class="modal" role="dialog" aria-modal="true" aria-labelledby="modalTitle">
+    <h2 id="modalTitle">⚠️ Warning: Reset Toolhead Wear?</h2>
+    <p>This will permanently zero out the wear score and filament usage recorded for this physical toolhead. Only continue if you replaced the nozzle or installed a new toolhead.</p>
+    <div class="modal-meta">
+      <div><span class="muted">Toolhead Slot</span><strong id="mSlot">-</strong></div>
+      <div><span class="muted">Hardware ID</span><span id="mHwId" class="hw-id">-</span></div>
+      <div><span class="muted">Current Wear</span><strong id="mWear">-</strong></div>
+    </div>
+    <div class="modal-actions">
+      <button id="modalCancel" onclick="closeResetModal()">Cancel</button>
+      <button id="modalConfirm" class="btn-danger" onclick="confirmResetTool()">Yes, Reset Wear</button>
+    </div>
+  </div>
+</div>
+
 <script>
 const NAMES=["extruder","extruder1","extruder2","extruder3"];
 const RANKS=["Lowest Wear","Low Wear","Moderate Wear","Highest Wear"];
+let latestTools={};
+let pendingResetIdx=null;
+
 async function loadAll(){
   const [stRes,sbRes,klRes]=await Promise.all([
     fetch("/toolhead-wear/api/status").then(r=>r.json()),
     fetch("/toolhead-wear/api/sidebar").then(r=>r.json()).catch(()=>({sidebar:false})),
     fetch("/printer/objects/query?print_task_config").then(r=>r.json()).catch(()=>({}))
   ]);
+  latestTools=stRes.tools||{};
   const sbBtn=document.getElementById("sbBtn");
   if(sbBtn){sbBtn.textContent=sbRes.sidebar?"Sidebar Link: ON":"Sidebar Link: OFF";sbBtn.dataset.enabled=sbRes.sidebar?"1":"0";}
   const ptc=((klRes.result||{}).status||{}).print_task_config||{};
   const ftypes=ptc.filament_type||[],fexist=ptc.filament_exist||[];
-  const order=NAMES.map((n,i)=>({i,score:Number((stRes.tools[n]||{}).score||0)}))
+  const order=NAMES.map((n,i)=>({i,score:Number((latestTools[n]||{}).score||0)}))
     .sort((a,b)=>a.score-b.score||a.i-b.i);
   const rankOf={};
   order.forEach((item,r)=>{rankOf[item.i]=r;});
   const g=document.getElementById("grid"); g.innerHTML="";
   NAMES.forEach((n,i)=>{
-    const d=stRes.tools[n]||{};
+    const d=latestTools[n]||{};
     const r=rankOf[i];
     const fInfo=fexist[i]?(ftypes[i]||"Loaded"):"Empty";
     const hwId=String(d.hardware_id||"Unknown").replace(/[^A-Za-z0-9_-]/g,"");
@@ -69,21 +100,54 @@ async function loadAll(){
       <div class="row"><span class="muted">Filament</span><span>${(Number(d.filament_mm||0)/1000).toFixed(2)} m (${Number(d.filament_g||0).toFixed(0)} g)</span></div>
       <div class="row"><span class="muted">Dock Swaps</span><span>${d.switch_count||0}</span></div>
       <div class="row"><span class="muted">ID</span><span class="hw-id" title="Hardware Serial ID">${hwId}</span></div>
-      <div class="row" style="margin-top:10px;justify-content:flex-end"><button onclick="resetTool(${i})">Reset T${i}</button></div>`;
+      <div class="row" style="margin-top:10px;justify-content:flex-end"><button onclick="openResetModal(${i})">Reset T${i}</button></div>`;
     g.appendChild(c);
   });
 }
+
+function openResetModal(idx){
+  const d=latestTools[NAMES[idx]]||{};
+  pendingResetIdx=idx;
+  document.getElementById("mSlot").textContent="T"+idx;
+  document.getElementById("mHwId").textContent=String(d.hardware_id||"Unknown");
+  document.getElementById("mWear").textContent=`${Number(d.score||0).toFixed(2)} (${(Number(d.filament_mm||0)/1000).toFixed(2)} m)`;
+  const modal=document.getElementById("resetModal");
+  modal.classList.add("open");
+  document.getElementById("modalCancel").focus();
+}
+
+function closeResetModal(){
+  pendingResetIdx=null;
+  document.getElementById("resetModal").classList.remove("open");
+}
+
+async function confirmResetTool(){
+  if(pendingResetIdx===null) return;
+  const idx=pendingResetIdx;
+  const btn=document.getElementById("modalConfirm");
+  btn.disabled=true;
+  try{
+    await fetch("/toolhead-wear/api/reset",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({tool:idx})});
+    closeResetModal();
+    await loadAll();
+  }finally{
+    btn.disabled=false;
+  }
+}
+
+document.addEventListener("keydown",e=>{
+  if(e.key==="Escape" && document.getElementById("resetModal").classList.contains("open")){
+    closeResetModal();
+  }
+});
+
 async function toggleSidebar(){
   const sbBtn=document.getElementById("sbBtn");
   const next=sbBtn && sbBtn.dataset.enabled!=="1";
   await fetch("/toolhead-wear/api/sidebar",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({enabled:next})});
   await loadAll();
 }
-async function resetTool(idx){
-  if(!confirm("Reset wear counters for T"+idx+"?")) return;
-  await fetch("/toolhead-wear/api/reset",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({tool:idx})});
-  loadAll();
-}
+
 loadAll(); setInterval(loadAll, 5000);
 </script>
 </body>

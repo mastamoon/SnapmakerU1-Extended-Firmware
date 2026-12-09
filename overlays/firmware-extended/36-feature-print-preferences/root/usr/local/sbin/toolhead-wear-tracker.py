@@ -81,11 +81,10 @@ STATE = {
     "slot_hardware": {},
     "sw_baseline": {},
 }
-RUNNING = True
+STOP_EVENT = threading.Event()
 
 def on_sig(_s, _f):
-    global RUNNING
-    RUNNING = False
+    STOP_EVENT.set()
 
 def get_json(url):
     with urllib.request.urlopen(url, timeout=3.0) as r:
@@ -235,7 +234,6 @@ def sync_sw(st):
         r_sw = raw[t]["switch_count"]
         r_err = raw[t]["error_count"]
         if t not in st["sw_baseline"]:
-            # First-time baseline capture: preserve existing tool count if already populated, else seed from recorder
             if int(st["tools"][t].get("switch_count") or 0) == 0 and r_sw > 0:
                 st["tools"][t]["switch_count"] = r_sw
                 st["tools"][t]["error_count"] = r_err
@@ -289,8 +287,8 @@ def load_state():
             pass
     if not st["seeded_from_history"]:
         for _ in range(15):
-            if not RUNNING or (seed_history(st) and not save_json(WEAR_FILE, st)): break
-            time.sleep(2.0)
+            if STOP_EVENT.is_set() or (seed_history(st) and not save_json(WEAR_FILE, st)): break
+            STOP_EVENT.wait(2.0)
     hw_changed = bind_hardware(st, detect_hardware_map())
     sw_changed = sync_sw(st)
     if hw_changed or sw_changed:
@@ -432,7 +430,7 @@ def main():
     srv = ThreadingHTTPServer(("127.0.0.1", 9095), Handler)
     threading.Thread(target=srv.serve_forever, daemon=True).start()
     last_e, t0, tsave, thw, dirty = {}, time.monotonic(), time.monotonic(), time.monotonic(), True
-    while RUNNING:
+    while not STOP_EVENT.is_set():
         now = time.monotonic()
         dt, t0 = max(0.0, min(now - t0, 10.0)), now
         if (now - thw) >= 10.0:
@@ -467,7 +465,7 @@ def main():
                 STATE["updated_at"] = int(time.time())
                 try: save_json(WEAR_FILE, STATE); tsave, dirty = now, False
                 except Exception: pass
-        time.sleep(2.0)
+        STOP_EVENT.wait(2.0)
     srv.shutdown()
     with LOCK:
         STATE["updated_at"] = int(time.time())

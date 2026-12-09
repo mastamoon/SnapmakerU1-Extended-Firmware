@@ -126,10 +126,10 @@
         border-radius: 999px;
         background: #3b82f6;
         box-shadow: 0 0 10px rgba(59,130,246,0.85);
-        margin: 4px 0;
+        margin: 4px 12px;
         pointer-events: none;
       }
-      #${DROP_LINE_ID} { margin-bottom: 12px; }
+      #${DROP_LINE_ID} { margin: 4px 0 12px; }
       #${CARD_ID} .thw-hdr {
         display: flex;
         flex-wrap: wrap;
@@ -305,7 +305,7 @@
       #${SETTINGS_ITEM_ID} {
         cursor: grab;
         user-select: none;
-        white-space: nowrap;
+        width: 100%;
       }
       #${SETTINGS_ITEM_ID}:active { cursor: grabbing; }
       #${SETTINGS_ITEM_ID} .thw-chk-hit {
@@ -645,16 +645,6 @@
     return n;
   }
 
-  function findNativeSettingsRows(rootEl) {
-    const all = Array.from(rootEl.querySelectorAll('div, li, label'));
-    const candidates = all.filter(el => {
-      if (el.id === SETTINGS_ITEM_ID || el.closest('#' + SETTINGS_ITEM_ID)) return false;
-      if (el.querySelectorAll('svg').length < 2) return false;
-      return countWidgetMatches(el) === 1;
-    });
-    return candidates.filter(el => !candidates.some(other => other !== el && el.contains(other)));
-  }
-
   function findSettingsColumns(dialog, resetBtn) {
     const rows = Array.from(dialog.querySelectorAll('.row'));
     for (const row of rows) {
@@ -667,12 +657,24 @@
     return [];
   }
 
+  function getNativeListItems(colEl) {
+    const vItems = Array.from(colEl.querySelectorAll('.v-list-item')).filter(
+      el => el.id !== SETTINGS_ITEM_ID && !el.closest('#' + SETTINGS_ITEM_ID) && countWidgetMatches(el) === 1
+    );
+    if (vItems.length > 0) return vItems;
+
+    const candidates = Array.from(colEl.querySelectorAll('div, li')).filter(
+      el => el.id !== SETTINGS_ITEM_ID && !el.closest('#' + SETTINGS_ITEM_ID) && el.querySelectorAll('svg').length >= 2 && countWidgetMatches(el) === 1
+    );
+    return candidates.filter(el => !candidates.some(other => other !== el && other.contains(el)));
+  }
+
   function findColumnListContainer(colEl) {
-    const rows = findNativeSettingsRows(colEl);
-    if (rows.length > 0 && rows[0].parentElement) {
-      return rows[0].parentElement;
+    const items = getNativeListItems(colEl);
+    if (items.length > 0 && items[0].parentElement) {
+      return items[0].parentElement;
     }
-    return colEl.querySelector('.v-card, .v-sheet') || colEl;
+    return colEl.querySelector('.v-list, .v-card, .v-sheet') || colEl;
   }
 
   function getSettingsRowLabel(rowEl) {
@@ -696,6 +698,7 @@
     const iconWrap = chkSvg.closest('.v-icon') || chkSvg.parentElement;
     if (iconWrap) {
       iconWrap.classList.toggle('primary--text', Boolean(checked));
+      iconWrap.style.color = checked ? '#2196f3' : 'rgba(255,255,255,0.7)';
     }
   }
 
@@ -752,7 +755,7 @@
 
   function placeSettingItemInListBox(listBox, item, pos) {
     const nativeRows = Array.from(listBox.children).filter(
-      el => el.id !== SETTINGS_ITEM_ID && el.id !== SETTINGS_DROP_ID
+      el => el.id !== SETTINGS_ITEM_ID && el.id !== SETTINGS_DROP_ID && countWidgetMatches(el) >= 1
     );
     let refEl = null;
     if (pos.mode === 'top') {
@@ -802,7 +805,7 @@
     const listCols = findSettingsColumns(dialog, resetBtn);
     if (!listCols.length) return;
 
-    const allRows = findNativeSettingsRows(dialog);
+    const allRows = getNativeListItems(dialog);
     const draggableTemplate = allRows.find(r => r.querySelectorAll('svg').length >= 3) || allRows[0];
     if (!draggableTemplate) return;
 
@@ -827,7 +830,7 @@
         e.preventDefault();
         const box = findColumnListContainer(colEl);
         const rows = Array.from(box.children).filter(
-          r => r.id !== SETTINGS_ITEM_ID && r.id !== SETTINGS_DROP_ID
+          r => r.id !== SETTINGS_ITEM_ID && r.id !== SETTINGS_DROP_ID && countWidgetMatches(r) >= 1
         );
         const line = ensureLineEl(SETTINGS_DROP_ID);
         let beforeRow = null;

@@ -10,7 +10,7 @@
   body{margin:0;padding:16px;background:var(--bg);color:var(--fg);}
   header{display:flex;flex-wrap:wrap;justify-content:space-between;align-items:center;gap:12px;margin-bottom:16px;padding-bottom:12px;border-bottom:1px solid var(--border);}
   h1{margin:0;font-size:1.25rem;}
-  .controls{display:flex;flex-wrap:wrap;align-items:center;gap:10px;}
+  .controls{display:flex;flex-wrap:wrap;align-items:center;gap:8px;}
   .mode-group{display:inline-flex;background:#161a1f;border:1px solid var(--border);border-radius:6px;overflow:hidden;}
   .mode-group button{border:0;border-right:1px solid var(--border);border-radius:0;background:transparent;color:var(--muted);padding:6px 10px;font-size:.82rem;}
   .mode-group button:last-child{border-right:0;}
@@ -33,15 +33,20 @@
   button{background:#252b33;color:var(--fg);border:1px solid var(--border);border-radius:6px;padding:6px 12px;cursor:pointer;font-size:.85rem;}
   button:hover{opacity:.9;}
   button:disabled{opacity:.5;cursor:not-allowed;}
+  .toast{display:none;margin-bottom:12px;padding:10px 14px;border-radius:8px;font-size:.88rem;border:1px solid var(--r0);background:rgba(34,197,94,.12);color:#86efac;}
+  .toast.err{border-color:var(--r3);background:rgba(239,68,68,.12);color:#fca5a5;}
   .modal-backdrop{position:fixed;inset:0;background:rgba(0,0,0,.72);display:none;align-items:center;justify-content:center;padding:16px;z-index:1000;}
   .modal-backdrop.open{display:flex;}
-  .modal{background:var(--card);border:1px solid var(--r3);border-radius:12px;max-width:420px;width:100%;padding:18px;box-shadow:0 12px 32px rgba(0,0,0,.55);}
+  .modal{background:var(--card);border:1px solid var(--r3);border-radius:12px;max-width:440px;width:100%;padding:18px;box-shadow:0 12px 32px rgba(0,0,0,.55);}
+  .modal.info{border-color:#3b82f6;}
   .modal h2{margin:0 0 10px;font-size:1.05rem;color:#fca5a5;}
+  .modal.info h2{color:#93c5fd;}
   .modal p{margin:0 0 12px;font-size:.9rem;line-height:1.45;color:var(--fg);}
-  .modal-meta{background:#121417;border:1px solid var(--border);border-radius:8px;padding:10px 12px;margin-bottom:14px;font-size:.85rem;}
-  .modal-meta div{display:flex;justify-content:space-between;margin:4px 0;}
+  .modal-meta{background:#121417;border:1px solid var(--border);border-radius:8px;padding:10px 12px;margin-bottom:14px;font-size:.85rem;max-height:200px;overflow-y:auto;}
+  .modal-meta div{display:flex;justify-content:space-between;gap:8px;margin:4px 0;}
   .modal-actions{display:flex;justify-content:flex-end;gap:10px;}
   .btn-danger{background:#7f1d1d;border-color:var(--r3);color:#fff;font-weight:600;}
+  .btn-primary{background:#1d4ed8;border-color:#3b82f6;color:#fff;font-weight:600;}
 </style>
 </head>
 <body>
@@ -54,16 +59,20 @@
       <button id="mode-swaps" onclick="setScoreMode('swaps')" title="1.00 pt per 100 dock swaps">Dock Swaps</button>
       <button id="mode-hybrid" onclick="setScoreMode('hybrid')" title="50% Filament + 50% Dock Swaps">Hybrid</button>
     </div>
+    <button onclick="downloadBackup()" title="Download JSON backup of all toolhead wear data">⬇ Backup</button>
+    <button onclick="document.getElementById('restoreFile').click()" title="Restore toolhead wear data from a JSON backup">⬆ Restore</button>
+    <input type="file" id="restoreFile" accept=".json,application/json" style="display:none" onchange="handleRestoreFile(event)">
     <button id="sbBtn" onclick="toggleSidebar()">Sidebar Link: ...</button>
     <button onclick="loadAll()">↻ Refresh</button>
   </div>
 </header>
+<div id="toast" class="toast"></div>
 <div id="grid" class="grid"></div>
 
 <div id="resetModal" class="modal-backdrop" onclick="if(event.target===this)closeResetModal()">
   <div class="modal" role="dialog" aria-modal="true" aria-labelledby="modalTitle">
     <h2 id="modalTitle">⚠️ Warning: Reset Toolhead Wear?</h2>
-    <p>This will permanently zero out the wear score and filament usage recorded for this physical toolhead. Only continue if you replaced the nozzle or installed a new toolhead.</p>
+    <p>This will permanently zero out the wear score, filament usage, and dock swap count recorded for this physical toolhead. Only continue if you replaced the nozzle or installed a new toolhead.</p>
     <div class="modal-meta">
       <div><span class="muted">Toolhead Slot</span><strong id="mSlot">-</strong></div>
       <div><span class="muted">Hardware ID</span><span id="mHwId" class="hw-id">-</span></div>
@@ -72,6 +81,18 @@
     <div class="modal-actions">
       <button id="modalCancel" onclick="closeResetModal()">Cancel</button>
       <button id="modalConfirm" class="btn-danger" onclick="confirmResetTool()">Yes, Reset Wear</button>
+    </div>
+  </div>
+</div>
+
+<div id="restoreModal" class="modal-backdrop" onclick="if(event.target===this)closeRestoreModal()">
+  <div class="modal info" role="dialog" aria-modal="true" aria-labelledby="restoreTitle">
+    <h2 id="restoreTitle">⬆ Restore Toolhead Wear Backup?</h2>
+    <p>This will overwrite current wear counters with the records in this backup file and match them to your docked toolhead hardware IDs.</p>
+    <div class="modal-meta" id="restoreMeta"></div>
+    <div class="modal-actions">
+      <button id="restoreCancel" onclick="closeRestoreModal()">Cancel</button>
+      <button id="restoreConfirm" class="btn-primary" onclick="confirmRestore()">Yes, Restore Backup</button>
     </div>
   </div>
 </div>
@@ -86,6 +107,16 @@ const MODE_HINTS={
 };
 let latestTools={};
 let pendingResetIdx=null;
+let pendingRestoreData=null;
+
+function showToast(msg,isErr=false){
+  const el=document.getElementById("toast");
+  el.textContent=msg;
+  el.className=isErr?"toast err":"toast";
+  el.style.display="block";
+  clearTimeout(el._timer);
+  el._timer=setTimeout(()=>{el.style.display="none";},5000);
+}
 
 async function loadAll(){
   const [stRes,sbRes,klRes]=await Promise.all([
@@ -130,6 +161,91 @@ async function setScoreMode(mode){
   await loadAll();
 }
 
+async function downloadBackup(){
+  try{
+    const res=await fetch("/toolhead-wear/api/backup");
+    if(!res.ok) throw new Error("Backup failed");
+    const blob=await res.blob();
+    const d=new Date().toISOString().slice(0,10);
+    const a=document.createElement("a");
+    a.href=URL.createObjectURL(blob);
+    a.download=`toolhead-wear-backup-${d}.json`;
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    URL.revokeObjectURL(a.href);
+    showToast(`Downloaded backup: toolhead-wear-backup-${d}.json`);
+  }catch(e){
+    showToast("Failed to download backup.",true);
+  }
+}
+
+function handleRestoreFile(ev){
+  const file=ev.target.files && ev.target.files[0];
+  ev.target.value="";
+  if(!file) return;
+  const reader=new FileReader();
+  reader.onload=()=>{
+    try{
+      const data=JSON.parse(String(reader.result||""));
+      if(!data || typeof data!=="object" || (!data.hardware && !data.tools)){
+        showToast("Invalid toolhead wear backup file.",true);
+        return;
+      }
+      pendingRestoreData=data;
+      const meta=document.getElementById("restoreMeta");
+      meta.innerHTML="";
+      const addRow=(label,val,mono=false)=>{
+        const row=document.createElement("div");
+        const k=document.createElement("span"); k.className="muted"; k.textContent=label;
+        const v=document.createElement(mono?"span":"strong"); if(mono) v.className="hw-id"; v.textContent=val;
+        row.appendChild(k); row.appendChild(v); meta.appendChild(row);
+      };
+      const ts=data.exported_at||data.updated_at;
+      addRow("Backup Date",ts?new Date(ts*1000).toLocaleString():"Unknown");
+      const hwEntries=data.hardware && typeof data.hardware==="object"?Object.entries(data.hardware):[];
+      addRow("Tracked Toolheads",String(hwEntries.length||Object.keys(data.tools||{}).length));
+      hwEntries.forEach(([id,rec])=>{
+        const m=(Number((rec||{}).filament_mm||0)/1000).toFixed(1);
+        const sw=Number((rec||{}).switch_count||0);
+        addRow(id,`${m} m / ${sw} swaps`,true);
+      });
+      document.getElementById("restoreModal").classList.add("open");
+      document.getElementById("restoreCancel").focus();
+    }catch(e){
+      showToast("Could not parse JSON backup file.",true);
+    }
+  };
+  reader.readAsText(file);
+}
+
+function closeRestoreModal(){
+  pendingRestoreData=null;
+  document.getElementById("restoreModal").classList.remove("open");
+}
+
+async function confirmRestore(){
+  if(!pendingRestoreData) return;
+  const btn=document.getElementById("restoreConfirm");
+  btn.disabled=true;
+  try{
+    const res=await fetch("/toolhead-wear/api/restore",{
+      method:"POST",
+      headers:{"Content-Type":"application/json"},
+      body:JSON.stringify(pendingRestoreData)
+    });
+    const out=await res.json();
+    if(!res.ok) throw new Error(out.error||"Restore failed");
+    closeRestoreModal();
+    await loadAll();
+    showToast(`Restored ${out.restored_hardware_count||0} hardware toolhead record(s).`);
+  }catch(e){
+    showToast("Restore failed: "+(e.message||"invalid file"),true);
+  }finally{
+    btn.disabled=false;
+  }
+}
+
 function openResetModal(idx){
   const d=latestTools[NAMES[idx]]||{};
   pendingResetIdx=idx;
@@ -161,8 +277,9 @@ async function confirmResetTool(){
 }
 
 document.addEventListener("keydown",e=>{
-  if(e.key==="Escape" && document.getElementById("resetModal").classList.contains("open")){
-    closeResetModal();
+  if(e.key==="Escape"){
+    if(document.getElementById("resetModal").classList.contains("open")) closeResetModal();
+    if(document.getElementById("restoreModal").classList.contains("open")) closeRestoreModal();
   }
 });
 

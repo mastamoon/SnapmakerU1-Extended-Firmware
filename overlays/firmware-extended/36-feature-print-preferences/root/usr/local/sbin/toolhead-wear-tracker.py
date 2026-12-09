@@ -11,7 +11,7 @@ SIDEBAR_FILE = "/oem/printer_data/config/extended/toolhead_wear_sidebar.enabled"
 SIDEBAR_CONF_SRC = "/usr/local/toolhead-wear/nginx-sidebar.conf"
 SIDEBAR_CONF_DST = "/etc/nginx/fluidd.d/toolhead-wear-sidebar.conf"
 
-MAINSAIL_INDEX = "/home/lava/mainsail/index.html"
+WEB_UI_INDEXES = ("/home/lava/mainsail/index.html", "/home/lava/fluidd/index.html")
 SIDEBAR_SCRIPT_TAG = "<script defer src=\"/toolhead-wear-sidebar.js\"></script>"
 
 BY_ID_DIR = "/dev/serial/by-id"
@@ -24,16 +24,17 @@ DEFAULT_SLOT_PATHS = {
 MCU_TO_TOOL = {"e0": "extruder", "e1": "extruder1", "e2": "extruder2", "e3": "extruder3"}
 VALID_MODES = ("filament", "swaps", "hybrid")
 
-def _sync_mainsail_index(enabled):
-    if not os.path.exists(MAINSAIL_INDEX):
-        return
-    with open(MAINSAIL_INDEX, "r", encoding="utf-8", errors="ignore") as f:
-        html = f.read()
-    html = html.replace(SIDEBAR_SCRIPT_TAG + "\n", "").replace(SIDEBAR_SCRIPT_TAG, "")
-    if enabled and "</body>" in html:
-        html = html.replace("</body>", SIDEBAR_SCRIPT_TAG + "\n</body>", 1)
-    with open(MAINSAIL_INDEX, "w", encoding="utf-8") as f:
-        f.write(html)
+def _sync_ui_indexes(enabled):
+    for idx_path in WEB_UI_INDEXES:
+        if not os.path.exists(idx_path):
+            continue
+        with open(idx_path, "r", encoding="utf-8", errors="ignore") as f:
+            html = f.read()
+        html = html.replace(SIDEBAR_SCRIPT_TAG + "\n", "").replace(SIDEBAR_SCRIPT_TAG, "")
+        if enabled and "</body>" in html:
+            html = html.replace("</body>", SIDEBAR_SCRIPT_TAG + "\n</body>", 1)
+        with open(idx_path, "w", encoding="utf-8") as f:
+            f.write(html)
 
 def _reload_nginx():
     subprocess.run(["nginx", "-t"], check=False, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
@@ -59,13 +60,13 @@ def sync_sidebar_conf(enabled):
                 os.chmod(SIDEBAR_CONF_DST, 0o644)
             except OSError:
                 pass
-        _sync_mainsail_index(True)
+        _sync_ui_indexes(True)
     else:
         if os.path.exists(SIDEBAR_FILE):
             os.remove(SIDEBAR_FILE)
         if os.path.exists(SIDEBAR_CONF_DST):
             os.remove(SIDEBAR_CONF_DST)
-        _sync_mainsail_index(False)
+        _sync_ui_indexes(False)
     threading.Timer(0.2, _reload_nginx).start()
 
 WEAR_FILE = os.path.join(PDIR, "toolhead_wear.json")

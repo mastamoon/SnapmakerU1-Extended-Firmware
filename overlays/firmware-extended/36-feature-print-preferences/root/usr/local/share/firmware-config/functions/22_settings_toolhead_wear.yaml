@@ -1,0 +1,35 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# SPDX-PackageHomePage: https://github.com/paxx12-snapmaker-u1/SnapmakerU1-Extended-Firmware
+# SPDX-FileCopyrightText: Copyright (c) 2026 @paxx12
+
+settings:
+  toolhead_wear:
+    items:
+      toolhead_wear_enabled:
+        label: Enable Toolhead Wear
+        description: Enable or disable the Toolhead Wear tracker service and web UI.
+        get_cmd:
+          - bash
+          - -c
+          - test -f /oem/printer_data/config/extended/toolhead_wear_balance.enabled && echo "enabled" || echo "disabled"
+        options:
+          enabled:
+            label: Enabled
+            cmd:
+              - bash
+              - -xc
+              - |
+                mkdir -p /oem/printer_data/config/extended &&
+                chmod 755 /oem/printer_data/config/extended &&
+                touch /oem/printer_data/config/extended/toolhead_wear_balance.enabled &&
+                chmod 644 /oem/printer_data/config/extended/toolhead_wear_balance.enabled &&
+                /etc/init.d/S99toolhead-wear start
+          disabled:
+            label: Disabled
+            cmd:
+              - bash
+              - -xc
+              - |
+                rm -f /oem/printer_data/config/extended/toolhead_wear_balance.enabled &&
+                /etc/init.d/S99toolhead-wear stop
+        default: disabled

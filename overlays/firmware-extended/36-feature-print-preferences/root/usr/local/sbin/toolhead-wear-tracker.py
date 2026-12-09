@@ -1,10 +1,60 @@
 #!/usr/bin/env python3
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
-import json, os, signal, sys, threading, time, urllib.request
+import json, os, signal, subprocess, sys, threading, time, urllib.request
 
 MOONRAKER = "http://127.0.0.1:7125"
 PDIR = "/oem/printer_data/config/persistent"
 FLAG_FILE = "/oem/printer_data/config/extended/toolhead_wear_balance.enabled"
+SIDEBAR_FILE = "/oem/printer_data/config/extended/toolhead_wear_sidebar.enabled"
+SIDEBAR_CONF_SRC = "/usr/local/toolhead-wear/nginx-sidebar.conf"
+SIDEBAR_CONF_DST = "/etc/nginx/fluidd.d/toolhead-wear-sidebar.conf"
+
+MAINSAIL_INDEX = "/home/lava/mainsail/index.html"
+SIDEBAR_SCRIPT_TAG = "<script defer src=\"/toolhead-wear-sidebar.js\"></script>"
+
+def _sync_mainsail_index(enabled):
+    if not os.path.exists(MAINSAIL_INDEX):
+        return
+    with open(MAINSAIL_INDEX, "r", encoding="utf-8", errors="ignore") as f:
+        html = f.read()
+    html = html.replace(SIDEBAR_SCRIPT_TAG + "\n", "").replace(SIDEBAR_SCRIPT_TAG, "")
+    if enabled and "</body>" in html:
+        html = html.replace("</body>", SIDEBAR_SCRIPT_TAG + "\n</body>", 1)
+    with open(MAINSAIL_INDEX, "w", encoding="utf-8") as f:
+        f.write(html)
+
+def _reload_nginx():
+    subprocess.run(["nginx", "-t"], check=False, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    subprocess.run(["/etc/init.d/S50nginx", "reload"], check=False, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+
+def sync_sidebar_conf(enabled):
+    os.makedirs(os.path.dirname(SIDEBAR_FILE), exist_ok=True)
+    try:
+        os.chmod(os.path.dirname(SIDEBAR_FILE), 0o755)
+    except OSError:
+        pass
+    if enabled:
+        open(SIDEBAR_FILE, "a").close()
+        try:
+            os.chmod(SIDEBAR_FILE, 0o644)
+        except OSError:
+            pass
+        if os.path.exists(SIDEBAR_CONF_SRC):
+            os.makedirs(os.path.dirname(SIDEBAR_CONF_DST), exist_ok=True)
+            with open(SIDEBAR_CONF_SRC, "rb") as rf, open(SIDEBAR_CONF_DST, "wb") as wf:
+                wf.write(rf.read())
+            try:
+                os.chmod(SIDEBAR_CONF_DST, 0o644)
+            except OSError:
+                pass
+        _sync_mainsail_index(True)
+    else:
+        if os.path.exists(SIDEBAR_FILE):
+            os.remove(SIDEBAR_FILE)
+        if os.path.exists(SIDEBAR_CONF_DST):
+            os.remove(SIDEBAR_CONF_DST)
+        _sync_mainsail_index(False)
+    threading.Timer(0.2, _reload_nginx).start()
 WEAR_FILE = os.path.join(PDIR, "toolhead_wear.json")
 SW_FILE = os.path.join(PDIR, "extruder_switch_recorder.json")
 TOOLS = ["extruder", "extruder1", "extruder2", "extruder3"]
@@ -86,6 +136,8 @@ class Handler(BaseHTTPRequestHandler):
         self.end_headers()
         self.wfile.write(b)
     def do_GET(self):
+        if self.path.startswith("/api/sidebar"):
+            return self._send(200, {"sidebar": os.path.exists(SIDEBAR_FILE) and os.path.exists(SIDEBAR_CONF_DST)})
         if not self.path.startswith("/api/status"): return self._send(404, {"error": "not found"})
         with LOCK:
             out = json.loads(json.dumps(STATE))
@@ -96,6 +148,10 @@ class Handler(BaseHTTPRequestHandler):
     def do_POST(self):
         ln = int(self.headers.get("Content-Length") or 0)
         body = json.loads(self.rfile.read(ln) or b"{}")
+        if self.path.startswith("/api/sidebar"):
+            sb = bool(body.get("enabled"))
+            sync_sidebar_conf(sb)
+            return self._send(200, {"sidebar": os.path.exists(SIDEBAR_FILE) and os.path.exists(SIDEBAR_CONF_DST)})
         if self.path.startswith("/api/toggle"):
             en = bool(body.get("enabled"))
             if en:
@@ -103,6 +159,7 @@ class Handler(BaseHTTPRequestHandler):
                 open(FLAG_FILE, "a").close()
             elif os.path.exists(FLAG_FILE):
                 os.remove(FLAG_FILE)
+                sync_sidebar_conf(False)
             return self._send(200, {"enabled": os.path.exists(FLAG_FILE)})
         if self.path.startswith("/api/reset"):
             idx = int(body.get("tool", -1))
@@ -121,6 +178,7 @@ def main():
     with LOCK:
         STATE = load_state()
         sync_sw(STATE)
+    ThreadingHTTPServer.allow_reuse_address = True
     ThreadingHTTPServer.allow_reuse_address = True
     srv = ThreadingHTTPServer(("127.0.0.1", 9095), Handler)
     threading.Thread(target=srv.serve_forever, daemon=True).start()

@@ -32,6 +32,8 @@
 <header>
   <h1>⚖️ Toolhead Wear Tracker</h1>
   <div class="controls">
+    <a href="/" style="color:var(--fg);text-decoration:none;background:#252b33;border:1px solid var(--border);border-radius:6px;padding:6px 12px;font-size:.85rem;">← Back</a>
+    <button id="sbBtn" onclick="toggleSidebar()">Sidebar Link: ...</button>
     <button onclick="loadAll()">↻ Refresh</button>
   </div>
 </header>
@@ -40,10 +42,13 @@
 const NAMES=["extruder","extruder1","extruder2","extruder3"];
 const RANKS=["Lowest Wear","Low Wear","Moderate Wear","Highest Wear"];
 async function loadAll(){
-  const [stRes,klRes]=await Promise.all([
+  const [stRes,sbRes,klRes]=await Promise.all([
     fetch("/toolhead-wear/api/status").then(r=>r.json()),
+    fetch("/toolhead-wear/api/sidebar").then(r=>r.json()).catch(()=>({sidebar:false})),
     fetch("/printer/objects/query?print_task_config").then(r=>r.json()).catch(()=>({}))
   ]);
+  const sbBtn=document.getElementById("sbBtn");
+  if(sbBtn){sbBtn.textContent=sbRes.sidebar?"Sidebar Link: ON":"Sidebar Link: OFF";sbBtn.dataset.enabled=sbRes.sidebar?"1":"0";}
   const ptc=((klRes.result||{}).status||{}).print_task_config||{};
   const ftypes=ptc.filament_type||[],fexist=ptc.filament_exist||[];
   const order=NAMES.map((n,i)=>({i,score:Number((stRes.tools[n]||{}).score||0)}))
@@ -64,6 +69,12 @@ async function loadAll(){
       <div class="row" style="margin-top:10px;justify-content:flex-end"><button onclick="resetTool(${i})">Reset T${i}</button></div>`;
     g.appendChild(c);
   });
+}
+async function toggleSidebar(){
+  const sbBtn=document.getElementById("sbBtn");
+  const next=sbBtn && sbBtn.dataset.enabled!=="1";
+  await fetch("/toolhead-wear/api/sidebar",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({enabled:next})});
+  await loadAll();
 }
 async function resetTool(idx){
   if(!confirm("Reset wear counters for T"+idx+"?")) return;

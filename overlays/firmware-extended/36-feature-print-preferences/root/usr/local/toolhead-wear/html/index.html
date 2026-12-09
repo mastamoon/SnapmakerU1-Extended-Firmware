@@ -125,7 +125,8 @@
       <button onclick="openBackupModal()" title="Download JSON backup of all or selected toolheads">⬇ Backup</button>
       <button onclick="document.getElementById('restoreFile').click()" title="Restore toolhead wear data from a JSON backup">⬆ Restore</button>
       <input type="file" id="restoreFile" accept=".json,application/json" style="display:none" onchange="handleRestoreFile(event)">
-      <button id="sbBtn" onclick="toggleSidebar()">UI Card & Link: ...</button>
+      <button id="sbBtn" onclick="toggleUiOption('sidebar')">Sidebar: ...</button>
+      <button id="cardBtn" onclick="toggleUiOption('card')">Dashboard Card: ...</button>
       <button onclick="loadAll()">↻ Refresh</button>
     </div>
   </header>
@@ -238,7 +239,9 @@ async function loadAll(){
     if(el) el.classList.toggle("active",m===mode);
   });
   const sbBtn=document.getElementById("sbBtn");
-  if(sbBtn){sbBtn.textContent=sbRes.sidebar?"UI Card & Link: ON":"UI Card & Link: OFF";sbBtn.dataset.enabled=sbRes.sidebar?"1":"0";}
+  if(sbBtn){sbBtn.textContent=sbRes.sidebar?"Sidebar: ON":"Sidebar: OFF";sbBtn.dataset.enabled=sbRes.sidebar?"1":"0";}
+  const cardBtn=document.getElementById("cardBtn");
+  if(cardBtn){cardBtn.textContent=sbRes.card?"Dashboard Card: ON":"Dashboard Card: OFF";cardBtn.dataset.enabled=sbRes.card?"1":"0";}
 
   const ptc=((klRes.result||{}).status||{}).print_task_config||{};
   const ftypes=ptc.filament_type||[],fexist=ptc.filament_exist||[];
@@ -576,10 +579,10 @@ document.addEventListener("keydown",e=>{
   }
 });
 
-async function toggleSidebar(){
-  const sbBtn=document.getElementById("sbBtn");
-  const next=sbBtn && sbBtn.dataset.enabled!=="1";
-  await fetch("/toolhead-wear/api/sidebar",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({enabled:next})});
+async function toggleUiOption(which){
+  const btn=document.getElementById(which==="card"?"cardBtn":"sbBtn");
+  const next=btn && btn.dataset.enabled!=="1";
+  await fetch("/toolhead-wear/api/sidebar",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({[which]:next})});
   await loadAll();
 }
 

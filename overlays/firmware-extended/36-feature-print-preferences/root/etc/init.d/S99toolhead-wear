@@ -1,5 +1,5 @@
 #!/bin/sh
-DAEMON="/usr/local/sbin/toolhead-wear-tracker.py"
+DAEMON="/usr/local/toolhead-wear/toolhead-wear-tracker.py"
 PIDFILE="/var/run/toolhead-wear-tracker.pid"
 ENABLED_FLAG="/oem/printer_data/config/extended/toolhead_wear_balance.enabled"
 SIDEBAR_FLAG="/oem/printer_data/config/extended/toolhead_wear_sidebar.enabled"
@@ -32,7 +32,7 @@ case "$1" in
       kill "$(cat "$PIDFILE")" 2>/dev/null || true
       rm -f "$PIDFILE"
     fi
-    for pid in $(pgrep -f "/usr/bin/python3 /usr/local/sbin/toolhead-wear-tracker.py" 2>/dev/null); do
+    for pid in $(pgrep -f "/usr/bin/python3 /usr/local/toolhead-wear/toolhead-wear-tracker.py" 2>/dev/null); do
       kill "$pid" 2>/dev/null || true
     done
     ;;

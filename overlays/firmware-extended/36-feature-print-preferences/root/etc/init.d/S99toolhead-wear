@@ -14,6 +14,8 @@ sync_sidebar() {
   fi
 }
 
+chmod -R a+rX /usr/local/toolhead-wear 2>/dev/null || true
+
 case "$1" in
   start)
     if [ ! -f "$ENABLED_FLAG" ]; then

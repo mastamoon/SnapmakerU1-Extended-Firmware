@@ -5,10 +5,11 @@
   const LINK_ID = 'thw-sb-link';
   const CARD_ID = 'thw-dash-card';
   const STYLE_ID = 'thw-dash-style';
-  const DROP_LINE_ID = 'thw-drop-line';
   const SETTINGS_ITEM_ID = 'thw-settings-item';
+  const NAV_SETTINGS_ITEM_ID = 'thw-nav-settings-item';
   const SETTINGS_DROP_ID = 'thw-settings-drop';
   const POS_KEY = 'thw_dash_pos_v1';
+  const NAV_POS_KEY = 'thw_nav_pos_v1';
   const PREFS_KEY = 'thw_ui_prefs_v1';
 
   const NAMES = ['extruder', 'extruder1', 'extruder2', 'extruder3'];
@@ -17,10 +18,12 @@
     'STATUS', 'TOOLHEAD', 'EXTRUDER', 'MACROS',
     'TEMPERATURES', 'WEBCAM', 'CONSOLE', 'MISCELLANEOUS', 'MACHINE'
   ];
+  const KNOWN_NAV_ITEMS = [
+    'DASHBOARD', 'WEBCAM', 'CONSOLE', 'HEIGHTMAP',
+    'G-CODE FILES', 'G-CODE VIEWER', 'HISTORY', 'TIMELAPSE', 'MACHINE'
+  ];
   const ICON_PATH =
     'M12,3C10.73,3 9.6,3.8 9.18,5H3V7H4.95L2,14C1.53,16 3,17 5.5,17C8,17 9.56,16 9,14L6.05,7H9.17C9.5,7.85 10.15,8.5 11,8.83V19H2V21H22V19H13V8.82C13.85,8.5 14.5,7.85 14.82,7H17.95L15,14C14.53,16 16,17 18.5,17C21,17 22.56,16 22,14L19.05,7H21V5H14.83C14.4,3.8 13.27,3 12,3M12,5A1,1 0 0,1 13,6A1,1 0 0,1 12,7A1,1 0 0,1 11,6A1,1 0 0,1 12,5M5.5,10.25L7,14H4L5.5,10.25M18.5,10.25L20,14H17L18.5,10.25Z';
-  const DRAG_PATH =
-    'M9,3H11V5H9V3M13,3H15V5H13V3M9,7H11V9H9V7M13,7H15V9H13V7M9,11H11V13H9V11M13,11H15V13H13V11M9,15H11V17H9V15M13,15H15V17H13V15M9,19H11V21H9V19M13,19H15V21H13V19Z';
   const CHK_ON_PATH =
     'M19,3H5C3.89,3 3,3.89 3,5V19A2,2 0 0,0 5,21H19A2,2 0 0,0 21,19V5C21,3.89 20.1,3 19,3M10,17L5,12L6.41,10.59L10,14.17L17.59,6.58L19,8L10,17Z';
   const CHK_OFF_PATH =
@@ -28,10 +31,15 @@
 
   let rafPending = false;
   let isMutating = false;
-  let isDraggingCard = false;
   let isDraggingSetting = false;
-  let pendingDrop = null;
+  let isDraggingNavSetting = false;
+  let isNativeSettingsDrag = false;
+  let nativeDragSafetyTimer = null;
   let pendingSettingDrop = null;
+  let pendingNavDrop = null;
+  let inFlightPrefUpdates = 0;
+  let lastCheckboxToggleTs = 0;
+  let suppressNextCheckboxClick = false;
   let uiPrefs = loadUiPrefs();
 
   function loadUiPrefs() {
@@ -52,10 +60,12 @@
   }
 
   async function syncUiPrefsFromServer() {
+    if (inFlightPrefUpdates > 0) return;
     try {
       const res = await fetch('/toolhead-wear/api/sidebar');
-      if (!res.ok) return;
+      if (!res.ok || inFlightPrefUpdates > 0) return;
       const data = await res.json();
+      if (inFlightPrefUpdates > 0) return;
       const next = {
         sidebar: Boolean(data.sidebar),
         card: Boolean(data.card)
@@ -69,6 +79,7 @@
   async function updateServerUiFlag(patch) {
     saveUiPrefs({ ...uiPrefs, ...patch });
     scheduleTick();
+    inFlightPrefUpdates++;
     try {
       const res = await fetch('/toolhead-wear/api/sidebar', {
         method: 'POST',
@@ -80,7 +91,10 @@
         saveUiPrefs({ sidebar: Boolean(data.sidebar), card: Boolean(data.card) });
         scheduleTick();
       }
-    } catch (_e) {}
+    } catch (_e) {
+    } finally {
+      inFlightPrefUpdates = Math.max(0, inFlightPrefUpdates - 1);
+    }
   }
 
   function esc(s) {
@@ -103,6 +117,20 @@
     } catch (_e) {}
   }
 
+  function getSavedNavPos() {
+    try {
+      const raw = JSON.parse(localStorage.getItem(NAV_POS_KEY) || 'null');
+      if (raw && typeof raw === 'object' && raw.mode) return raw;
+    } catch (_e) {}
+    return { mode: 'after', target: 'Machine' };
+  }
+
+  function saveNavPos(pos) {
+    try {
+      localStorage.setItem(NAV_POS_KEY, JSON.stringify(pos));
+    } catch (_e) {}
+  }
+
   function injectStyles() {
     if (document.getElementById(STYLE_ID)) return;
     const st = document.createElement('style');
@@ -115,13 +143,8 @@
         border: 1px solid rgba(255,255,255,0.08);
         color: #e6edf3;
         font-family: inherit;
-        transition: opacity 0.15s ease, box-shadow 0.15s ease;
       }
-      #${CARD_ID}.thw-dragging {
-        opacity: 0.45;
-        box-shadow: 0 0 0 2px #3b82f6;
-      }
-      #${DROP_LINE_ID}, #${SETTINGS_DROP_ID} {
+      #${SETTINGS_DROP_ID} {
         height: 4px;
         border-radius: 999px;
         background: #3b82f6;
@@ -129,7 +152,6 @@
         margin: 4px 12px;
         pointer-events: none;
       }
-      #${DROP_LINE_ID} { margin: 4px 0 12px; }
       #${CARD_ID} .thw-hdr {
         display: flex;
         flex-wrap: wrap;
@@ -145,25 +167,6 @@
         display: inline-flex;
         align-items: center;
         gap: 6px;
-      }
-      #${CARD_ID} .thw-grip {
-        display: inline-flex;
-        align-items: center;
-        justify-content: center;
-        cursor: grab;
-        color: rgba(255,255,255,0.45);
-        padding: 2px;
-        border-radius: 4px;
-      }
-      #${CARD_ID} .thw-grip:hover {
-        color: #fff;
-        background: rgba(255,255,255,0.08);
-      }
-      #${CARD_ID} .thw-grip:active { cursor: grabbing; }
-      #${CARD_ID} .thw-grip svg {
-        width: 17px;
-        height: 17px;
-        fill: currentColor;
       }
       #${CARD_ID} .thw-title {
         display: inline-flex;
@@ -302,51 +305,128 @@
         border-radius: 999px;
         transition: width 0.25s ease;
       }
-      #${SETTINGS_ITEM_ID} {
-        cursor: grab;
+      #${SETTINGS_ITEM_ID},
+      #${SETTINGS_ITEM_ID} *,
+      #${NAV_SETTINGS_ITEM_ID},
+      #${NAV_SETTINGS_ITEM_ID} * {
+        pointer-events: auto !important;
+      }
+      #${SETTINGS_ITEM_ID},
+      #${NAV_SETTINGS_ITEM_ID} {
+        cursor: default;
         user-select: none;
         width: 100%;
       }
-      #${SETTINGS_ITEM_ID}:active { cursor: grabbing; }
-      #${SETTINGS_ITEM_ID} .thw-chk-hit {
-        cursor: pointer;
+      #${SETTINGS_ITEM_ID} .thw-grip-hit,
+      #${SETTINGS_ITEM_ID} .thw-grip-hit *,
+      #${NAV_SETTINGS_ITEM_ID} .thw-grip-hit,
+      #${NAV_SETTINGS_ITEM_ID} .thw-grip-hit * {
+        cursor: move !important;
+      }
+      #${SETTINGS_ITEM_ID} .thw-chk-hit,
+      #${SETTINGS_ITEM_ID} .thw-chk-hit *,
+      #${NAV_SETTINGS_ITEM_ID} .thw-chk-hit,
+      #${NAV_SETTINGS_ITEM_ID} .thw-chk-hit * {
+        cursor: pointer !important;
       }
     `;
     document.head.appendChild(st);
   }
 
+  function getCommonAncestor(a, b) {
+    if (!a || !b) return (a && a.parentElement) || null;
+    const seen = new Set();
+    let cur = a.parentElement;
+    while (cur) {
+      seen.add(cur);
+      cur = cur.parentElement;
+    }
+    cur = b.parentElement;
+    while (cur) {
+      if (seen.has(cur)) return cur;
+      cur = cur.parentElement;
+    }
+    return a.parentElement;
+  }
+
+  function directChildOf(container, el) {
+    let cur = el;
+    while (cur && cur.parentElement && cur.parentElement !== container) {
+      cur = cur.parentElement;
+    }
+    return cur && cur.parentElement === container ? cur : null;
+  }
+
   function injectSidebarLink() {
-    const existing = document.getElementById(LINK_ID);
+    let item = document.getElementById(LINK_ID);
     if (!uiPrefs.sidebar) {
-      if (existing) existing.remove();
+      if (item) item.remove();
       return;
     }
-    if (existing) return;
 
-    const links = Array.from(document.querySelectorAll('.v-navigation-drawer a'));
+    let links = Array.from(document.querySelectorAll('.v-navigation-drawer a.v-list-item')).filter(
+      a => a.id !== LINK_ID
+    );
+    if (!links.length) {
+      links = Array.from(document.querySelectorAll('.v-navigation-drawer a')).filter(
+        a => a.id !== LINK_ID
+      );
+    }
     if (!links.length) return;
 
-    const anchor =
-      links.find(a => a.textContent.trim().toUpperCase().includes('MACHINE')) ||
-      links[links.length - 1];
-    if (!anchor || !anchor.parentElement) return;
+    const container =
+      links.length >= 2
+        ? getCommonAncestor(links[0], links[links.length - 1])
+        : links[0].parentElement;
+    if (!container) return;
 
-    const item = anchor.cloneNode(true);
-    item.id = LINK_ID;
-    item.setAttribute('href', '/toolhead-wear/');
-    item.classList.remove('v-list-item--active', 'primary--text');
+    const entries = links
+      .map(a => ({ a, node: directChildOf(container, a), text: a.textContent.trim().toUpperCase() }))
+      .filter(e => e.node);
+    if (!entries.length) return;
 
-    const title = item.querySelector('.v-list-item__title');
-    if (title) title.textContent = 'Toolhead Wear';
-    else item.textContent = 'Toolhead Wear';
+    if (!item) {
+      const anchor =
+        (entries.find(e => e.text.includes('MACHINE')) || entries[entries.length - 1]).a;
+      item = anchor.cloneNode(true);
+      item.id = LINK_ID;
+      item.setAttribute('href', '/toolhead-wear/');
+      item.classList.remove('v-list-item--active', 'primary--text');
 
-    const svg = item.querySelector('svg');
-    if (svg) {
-      svg.setAttribute('viewBox', '0 0 24 24');
-      svg.innerHTML = `<path d="${ICON_PATH}"></path>`;
+      const title = item.querySelector('.v-list-item__title');
+      if (title) title.textContent = 'Toolhead Wear';
+      else item.textContent = 'Toolhead Wear';
+
+      const svg = item.querySelector('svg');
+      if (svg) {
+        svg.setAttribute('viewBox', '0 0 24 24');
+        svg.innerHTML = `<path d="${ICON_PATH}"></path>`;
+      }
     }
 
-    anchor.parentElement.appendChild(item);
+    const navPos = getSavedNavPos();
+    const targetUpper = (navPos.target || '').toUpperCase();
+    const findMatch = () =>
+      targetUpper ? entries.find(e => e.text.includes(targetUpper)) : null;
+
+    let refNode = null;
+    if (navPos.mode === 'top') {
+      refNode = entries[0].node;
+    } else if (navPos.mode === 'before') {
+      const m = findMatch();
+      refNode = m ? m.node : null;
+    } else if (navPos.mode === 'after') {
+      const m = findMatch();
+      if (m) {
+        let nxt = m.node.nextElementSibling;
+        while (nxt && nxt.id === LINK_ID) nxt = nxt.nextElementSibling;
+        refNode = nxt;
+      }
+    }
+
+    if (item.parentElement === container && item.nextElementSibling === refNode) return;
+    if (refNode && refNode.parentElement === container) container.insertBefore(item, refNode);
+    else container.appendChild(item);
   }
 
   function isDashboardRoute() {
@@ -379,7 +459,7 @@
 
   function getColumnNativeCards(col) {
     return Array.from(col.children).filter(
-      el => el.id !== CARD_ID && el.id !== DROP_LINE_ID && el.classList && el.classList.contains('v-card')
+      el => el.id !== CARD_ID && el.classList && el.classList.contains('v-card')
     );
   }
 
@@ -395,58 +475,6 @@
       line.id = id;
     }
     return line;
-  }
-
-  function setupColumnDropZones(cols) {
-    cols.forEach((col, colIdx) => {
-      if (col.dataset.thwDropBound === '1') return;
-      col.dataset.thwDropBound = '1';
-
-      col.addEventListener('dragover', e => {
-        if (!isDraggingCard) return;
-        e.preventDefault();
-        if (e.dataTransfer) e.dataTransfer.dropEffect = 'move';
-
-        const cards = getColumnNativeCards(col);
-        const line = ensureLineEl(DROP_LINE_ID);
-        let insertBeforeEl = null;
-        let pos = { col: colIdx, mode: 'bottom', target: '' };
-
-        for (let i = 0; i < cards.length; i++) {
-          const rect = cards[i].getBoundingClientRect();
-          const midY = rect.top + rect.height / 2;
-          if (e.clientY < midY) {
-            insertBeforeEl = cards[i];
-            const t = getCardTitle(cards[i]);
-            pos = i === 0
-              ? { col: colIdx, mode: 'top', target: t }
-              : { col: colIdx, mode: 'before', target: t };
-            break;
-          }
-        }
-
-        if (!insertBeforeEl && cards.length > 0) {
-          pos = { col: colIdx, mode: 'after', target: getCardTitle(cards[cards.length - 1]) };
-        } else if (cards.length === 0) {
-          pos = { col: colIdx, mode: 'top', target: '' };
-        }
-
-        pendingDrop = pos;
-        if (insertBeforeEl) col.insertBefore(line, insertBeforeEl);
-        else col.appendChild(line);
-      });
-
-      col.addEventListener('drop', e => {
-        if (!isDraggingCard) return;
-        e.preventDefault();
-        removeElById(DROP_LINE_ID);
-        if (pendingDrop) {
-          savePos(pendingDrop);
-          pendingDrop = null;
-          placeCardInColumns(getDashboardColumns());
-        }
-      });
-    });
   }
 
   function placeCardInColumns(cols) {
@@ -467,7 +495,7 @@
       const match = nativeCards.find(c => getCardTitle(c) === pos.target);
       if (match) {
         let nxt = match.nextElementSibling;
-        while (nxt && (nxt.id === CARD_ID || nxt.id === DROP_LINE_ID)) nxt = nxt.nextElementSibling;
+        while (nxt && nxt.id === CARD_ID) nxt = nxt.nextElementSibling;
         refEl = nxt;
       }
     }
@@ -564,10 +592,9 @@
 
     const cols = getDashboardColumns();
     if (!cols.length) return;
-    setupColumnDropZones(cols);
 
     if (existing && document.body.contains(existing)) {
-      if (!isDraggingCard) placeCardInColumns(cols);
+      placeCardInColumns(cols);
       return;
     }
 
@@ -585,7 +612,6 @@
     card.innerHTML = `
       <div class="thw-hdr">
         <div class="thw-title-group">
-          <span class="thw-grip" title="Drag card to move anywhere on the dashboard"><svg viewBox="0 0 24 24"><path d="${DRAG_PATH}"></path></svg></span>
           <a class="thw-title" href="/toolhead-wear/">
             <svg viewBox="0 0 24 24"><path d="${ICON_PATH}"></path></svg>
             <span>Toolhead Wear</span>
@@ -606,27 +632,6 @@
       </div>
     `;
 
-    const grip = card.querySelector('.thw-grip');
-    grip.addEventListener('pointerdown', () => { card.draggable = true; });
-    window.addEventListener('pointerup', () => { if (!isDraggingCard) card.draggable = false; });
-
-    card.addEventListener('dragstart', e => {
-      isDraggingCard = true;
-      card.classList.add('thw-dragging');
-      if (e.dataTransfer) {
-        e.dataTransfer.effectAllowed = 'move';
-        e.dataTransfer.setData('text/plain', CARD_ID);
-      }
-    });
-
-    card.addEventListener('dragend', () => {
-      isDraggingCard = false;
-      card.draggable = false;
-      card.classList.remove('thw-dragging');
-      removeElById(DROP_LINE_ID);
-      pendingDrop = null;
-    });
-
     card.querySelectorAll('.thw-modes button').forEach(btn => {
       btn.addEventListener('click', () => setMode(btn.dataset.mode));
     });
@@ -645,6 +650,15 @@
     return n;
   }
 
+  function countNavMatches(el) {
+    const txt = (el.textContent || '').toUpperCase();
+    let n = 0;
+    for (const w of KNOWN_NAV_ITEMS) {
+      if (txt.includes(w)) n++;
+    }
+    return n;
+  }
+
   function findDashboardWidgetLists(dialog) {
     const lists = Array.from(dialog.querySelectorAll('.v-list')).filter(el => {
       if (el.getClientRects().length === 0) return false;
@@ -657,9 +671,43 @@
     return lists.filter(el => !lists.some(other => other !== el && el.contains(other)));
   }
 
+  function findNavigationSettingsLists(dialog) {
+    const rowCandidates = Array.from(dialog.querySelectorAll('.row.my-2.mx-0')).filter(el => {
+      if (el.getClientRects().length === 0) return false;
+      if (el.id === NAV_SETTINGS_ITEM_ID || el.closest('#' + NAV_SETTINGS_ITEM_ID)) return false;
+      return countNavMatches(el) === 1;
+    });
+    const byParent = new Map();
+    for (const r of rowCandidates) {
+      const parent = r.parentElement;
+      if (!parent) continue;
+      if (!byParent.has(parent)) byParent.set(parent, []);
+      byParent.get(parent).push(r);
+    }
+    return Array.from(byParent.entries())
+      .filter(([_parent, rows]) => rows.length >= 3)
+      .map(([parent]) => parent);
+  }
+
   function getNativeListItems(listEl) {
     return Array.from(listEl.querySelectorAll('.v-list-item')).filter(
-      el => el.id !== SETTINGS_ITEM_ID && !el.closest('#' + SETTINGS_ITEM_ID) && countWidgetMatches(el) === 1
+      el =>
+        el.id !== SETTINGS_ITEM_ID &&
+        el.id !== NAV_SETTINGS_ITEM_ID &&
+        !el.closest('#' + SETTINGS_ITEM_ID) &&
+        !el.closest('#' + NAV_SETTINGS_ITEM_ID) &&
+        countWidgetMatches(el) === 1
+    );
+  }
+
+  function getNativeNavItems(listEl) {
+    return Array.from(listEl.children).filter(
+      el =>
+        el.id !== SETTINGS_ITEM_ID &&
+        el.id !== NAV_SETTINGS_ITEM_ID &&
+        el.classList &&
+        el.classList.contains('row') &&
+        countNavMatches(el) === 1
     );
   }
 
@@ -696,11 +744,200 @@
     }
   }
 
+  function getEventCoords(e) {
+    if (typeof e.clientX === 'number' && typeof e.clientY === 'number') {
+      return { x: e.clientX, y: e.clientY };
+    }
+    const t = (e.touches && e.touches[0]) || (e.changedTouches && e.changedTouches[0]);
+    if (t) return { x: t.clientX, y: t.clientY };
+    return null;
+  }
+
+  function findVisibleSettingsRowHit(e) {
+    const coords = getEventCoords(e);
+    if (!coords) return null;
+
+    const candidates = Array.from(
+      document.querySelectorAll('#' + SETTINGS_ITEM_ID + ', #' + NAV_SETTINGS_ITEM_ID)
+    );
+    for (const item of candidates) {
+      const rect = item.getBoundingClientRect();
+      if (rect.width <= 0 || rect.height <= 0) continue;
+      if (
+        coords.x < rect.left ||
+        coords.x > rect.right ||
+        coords.y < rect.top ||
+        coords.y > rect.bottom
+      ) {
+        continue;
+      }
+
+      const isNav = item.id === NAV_SETTINGS_ITEM_ID;
+      const chkHit = item.querySelector('.thw-chk-hit');
+      let inCheckboxZone = coords.x >= rect.right - 64;
+      if (!inCheckboxZone && chkHit) {
+        const cRect = chkHit.getBoundingClientRect();
+        if (
+          cRect.width > 0 &&
+          coords.x >= cRect.left - 8 &&
+          coords.x <= cRect.right + 8 &&
+          coords.y >= cRect.top - 8 &&
+          coords.y <= cRect.bottom + 8
+        ) {
+          inCheckboxZone = true;
+        }
+      }
+
+      const gripHit = item.querySelector('.thw-grip-hit');
+      let inGripZone = !inCheckboxZone && coords.x <= rect.left + 52;
+      if (!inCheckboxZone && !inGripZone && gripHit) {
+        const gRect = gripHit.getBoundingClientRect();
+        if (
+          gRect.width > 0 &&
+          coords.x >= gRect.left - 6 &&
+          coords.x <= gRect.right + 6 &&
+          coords.y >= gRect.top - 6 &&
+          coords.y <= gRect.bottom + 6
+        ) {
+          inGripZone = true;
+        }
+      }
+
+      return { item, isNav, inCheckboxZone, inGripZone };
+    }
+    return null;
+  }
+
+  function beginNativeSettingsDrag() {
+    if (isNativeSettingsDrag) return;
+    isNativeSettingsDrag = true;
+    isMutating = true;
+    try {
+      document.querySelectorAll('#' + SETTINGS_ITEM_ID + ', #' + NAV_SETTINGS_ITEM_ID).forEach(el => el.remove());
+    } finally {
+      isMutating = false;
+    }
+    clearTimeout(nativeDragSafetyTimer);
+    nativeDragSafetyTimer = setTimeout(endNativeSettingsDrag, 8000);
+  }
+
+  function endNativeSettingsDrag() {
+    if (!isNativeSettingsDrag) return;
+    clearTimeout(nativeDragSafetyTimer);
+    nativeDragSafetyTimer = null;
+    setTimeout(() => {
+      isNativeSettingsDrag = false;
+      scheduleTick();
+    }, 60);
+  }
+
+  function isPressOnNativeSettingsGrip(e) {
+    const dialog = document.querySelector('.v-dialog--active');
+    if (!dialog) return false;
+    const target = e.target && e.target.nodeType === 1 ? e.target : (e.target && e.target.parentElement);
+    if (!target || !dialog.contains(target)) return false;
+    if (target.closest('#' + SETTINGS_ITEM_ID + ', #' + NAV_SETTINGS_ITEM_ID)) return false;
+
+    const nativeRow = target.closest('.v-list-item, .row.my-2.mx-0');
+    if (!nativeRow || (countWidgetMatches(nativeRow) !== 1 && countNavMatches(nativeRow) !== 1)) return false;
+
+    const coords = getEventCoords(e);
+    const rect = nativeRow.getBoundingClientRect();
+    if (!coords || rect.width <= 0) return false;
+
+    if (target.closest('.handle') || coords.x <= rect.left + 52) {
+      return true;
+    }
+    return false;
+  }
+
+  function bindGlobalSettingsInterceptors() {
+    const onPressCapture = e => {
+      if (e.type === 'mousedown' && typeof e.button === 'number' && e.button !== 0) return;
+      if (e.type === 'pointerdown' && typeof e.button === 'number' && e.button !== 0) return;
+
+      const hit = findVisibleSettingsRowHit(e);
+      if (hit) {
+        if (hit.inCheckboxZone) {
+          hit.item.draggable = false;
+          e.stopImmediatePropagation();
+          e.stopPropagation();
+          e.preventDefault();
+
+          const now = Date.now();
+          if (now - lastCheckboxToggleTs < 250) return;
+          lastCheckboxToggleTs = now;
+          suppressNextCheckboxClick = true;
+
+          if (hit.isNav) {
+            const next = !uiPrefs.sidebar;
+            document.querySelectorAll('#' + NAV_SETTINGS_ITEM_ID).forEach(el => {
+              syncClonedCheckboxVisual(el, next);
+            });
+            updateServerUiFlag({ sidebar: next });
+          } else {
+            const next = !uiPrefs.card;
+            document.querySelectorAll('#' + SETTINGS_ITEM_ID).forEach(el => {
+              syncClonedCheckboxVisual(el, next);
+            });
+            updateServerUiFlag({ card: next });
+          }
+        } else {
+          hit.item.draggable = Boolean(hit.inGripZone);
+        }
+        return;
+      }
+
+      if (isPressOnNativeSettingsGrip(e)) {
+        beginNativeSettingsDrag();
+      }
+    };
+
+    document.addEventListener('pointerdown', onPressCapture, true);
+    document.addEventListener('mousedown', onPressCapture, true);
+    document.addEventListener('touchstart', onPressCapture, { capture: true, passive: false });
+
+    const onReleaseOrClickCapture = e => {
+      const hit = findVisibleSettingsRowHit(e);
+      if (suppressNextCheckboxClick || (hit && hit.inCheckboxZone)) {
+        if (e.type === 'click') suppressNextCheckboxClick = false;
+        e.stopImmediatePropagation();
+        e.stopPropagation();
+        e.preventDefault();
+        return;
+      }
+      if (hit && !isDraggingSetting && !isDraggingNavSetting) {
+        hit.item.draggable = false;
+      }
+      if (isNativeSettingsDrag && (e.type === 'pointerup' || e.type === 'mouseup' || e.type === 'touchend')) {
+        setTimeout(() => {
+          if (isNativeSettingsDrag && !document.querySelector('.sortable-chosen, .sortable-ghost, .sortable-drag')) {
+            endNativeSettingsDrag();
+          }
+        }, 80);
+      }
+    };
+
+    document.addEventListener('pointerup', onReleaseOrClickCapture, true);
+    document.addEventListener('mouseup', onReleaseOrClickCapture, true);
+    document.addEventListener('touchend', onReleaseOrClickCapture, true);
+    document.addEventListener('click', onReleaseOrClickCapture, true);
+
+    document.addEventListener('dragend', () => {
+      if (isNativeSettingsDrag) endNativeSettingsDrag();
+    }, true);
+    document.addEventListener('drop', () => {
+      if (isNativeSettingsDrag) endNativeSettingsDrag();
+    }, true);
+  }
+
   function buildClonedSettingsItem(templateRow) {
     const item = templateRow.cloneNode(true);
     item.id = SETTINGS_ITEM_ID;
-    item.draggable = true;
+    item.draggable = false;
 
+    item.classList.remove('sortable-chosen', 'sortable-ghost', 'sortable-drag');
+    item.querySelectorAll('.handle').forEach(h => h.classList.remove('handle'));
     item.querySelectorAll('input').forEach(inp => inp.remove());
 
     const svgs = item.querySelectorAll('svg');
@@ -733,47 +970,195 @@
       actionWrap.style.pointerEvents = 'auto';
       actionWrap.style.cursor = 'pointer';
     }
-    if (chkSvg && chkSvg.parentElement) {
-      chkSvg.parentElement.style.pointerEvents = 'auto';
-      chkSvg.parentElement.style.cursor = 'pointer';
-    }
-
-    item.addEventListener('click', e => {
-      const rect = item.getBoundingClientRect();
-      const inAction = (actionWrap && actionWrap.contains(e.target)) || (e.clientX >= rect.right - 56);
-      if (!inAction) return;
-      e.stopPropagation();
-      e.preventDefault();
-      const next = !uiPrefs.card;
-      syncClonedCheckboxVisual(item, next);
-      updateServerUiFlag({ card: next });
-    }, true);
 
     const gripSvg = svgs[0];
-    let gripWrap = gripSvg && (gripSvg.closest('.handle, .v-list-item__icon, button, span, div') || gripSvg.parentElement);
+    let gripWrap = gripSvg && (gripSvg.closest('.v-list-item__icon, button, span, div') || gripSvg.parentElement);
     if (gripWrap === item) gripWrap = gripSvg ? gripSvg.parentElement : null;
     if (gripWrap) {
-      gripWrap.style.cursor = 'grab';
-      gripWrap.addEventListener('mousedown', e => e.stopPropagation());
-      gripWrap.addEventListener('pointerdown', e => e.stopPropagation());
+      gripWrap.classList.add('thw-grip-hit');
+      gripWrap.style.cursor = 'move';
     }
 
     item.addEventListener('dragstart', e => {
       isDraggingSetting = true;
+      e.stopPropagation();
       if (e.dataTransfer) {
         e.dataTransfer.effectAllowed = 'move';
         e.dataTransfer.setData('text/plain', SETTINGS_ITEM_ID);
       }
     });
 
-    item.addEventListener('dragend', () => {
+    item.addEventListener('dragend', e => {
+      e.stopPropagation();
       isDraggingSetting = false;
+      item.draggable = false;
       removeElById(SETTINGS_DROP_ID);
       pendingSettingDrop = null;
     });
 
     syncClonedCheckboxVisual(item, uiPrefs.card);
     return item;
+  }
+
+  function buildClonedNavSettingsItem(templateRow) {
+    const item = templateRow.cloneNode(true);
+    item.id = NAV_SETTINGS_ITEM_ID;
+    item.draggable = false;
+
+    item.classList.remove('sortable-chosen', 'sortable-ghost', 'sortable-drag');
+    item.querySelectorAll('.handle').forEach(h => h.classList.remove('handle'));
+    item.querySelectorAll('input').forEach(inp => inp.remove());
+
+    const svgs = item.querySelectorAll('svg');
+
+    const leaves = Array.from(item.querySelectorAll('span, div, label')).filter(
+      el => el.children.length === 0 && el.textContent.trim().length > 0
+    );
+    if (leaves.length > 0) {
+      leaves[0].textContent = 'Toolhead Wear';
+      leaves[0].style.whiteSpace = 'nowrap';
+      leaves[0].style.overflow = 'hidden';
+      leaves[0].style.textOverflow = 'ellipsis';
+    }
+
+    const chkSvg = svgs[svgs.length - 1];
+    let actionWrap =
+      chkSvg && (chkSvg.closest('.v-list-item__action, .v-simple-checkbox, .v-input, button') || chkSvg.parentElement);
+    if (actionWrap === item) actionWrap = chkSvg ? chkSvg.parentElement : null;
+
+    if (actionWrap) {
+      actionWrap.classList.add('thw-chk-hit');
+      actionWrap.style.pointerEvents = 'auto';
+      actionWrap.style.cursor = 'pointer';
+    }
+
+    const gripSvg = svgs[0];
+    let gripWrap = gripSvg && (gripSvg.closest('.v-icon, button, span, div') || gripSvg.parentElement);
+    if (gripWrap === item) gripWrap = gripSvg ? gripSvg.parentElement : null;
+    if (gripWrap) {
+      gripWrap.classList.add('thw-grip-hit');
+      gripWrap.style.cursor = 'move';
+    }
+
+    item.addEventListener('dragstart', e => {
+      isDraggingNavSetting = true;
+      e.stopPropagation();
+      if (e.dataTransfer) {
+        e.dataTransfer.effectAllowed = 'move';
+        e.dataTransfer.setData('text/plain', NAV_SETTINGS_ITEM_ID);
+      }
+    });
+
+    item.addEventListener('dragend', e => {
+      e.stopPropagation();
+      isDraggingNavSetting = false;
+      item.draggable = false;
+      removeElById(SETTINGS_DROP_ID);
+      pendingNavDrop = null;
+    });
+
+    syncClonedCheckboxVisual(item, uiPrefs.sidebar);
+    return item;
+  }
+
+  function placeNavItemInListBox(listBox, navItem, pos) {
+    const nativeRows = getNativeNavItems(listBox);
+    let refEl = null;
+    if (pos.mode === 'top') {
+      refEl = nativeRows[0] || null;
+    } else if (pos.mode === 'before' && pos.target) {
+      refEl = nativeRows.find(r => getSettingsRowLabel(r) === pos.target) || null;
+    } else if (pos.mode === 'after' && pos.target) {
+      const match = nativeRows.find(r => getSettingsRowLabel(r) === pos.target);
+      if (match) {
+        let nxt = match.nextElementSibling;
+        while (nxt && (nxt.id === NAV_SETTINGS_ITEM_ID || nxt.id === SETTINGS_DROP_ID)) {
+          nxt = nxt.nextElementSibling;
+        }
+        refEl = nxt;
+      }
+    }
+    if (navItem.parentElement === listBox && navItem.nextElementSibling === refEl) return;
+    if (refEl) listBox.insertBefore(navItem, refEl);
+    else listBox.appendChild(navItem);
+  }
+
+  function injectNavigationSettingsOption(dialog) {
+    const navLists = findNavigationSettingsLists(dialog);
+    if (!navLists.length) return;
+
+    Array.from(document.querySelectorAll('#' + NAV_SETTINGS_ITEM_ID)).forEach(oldEl => {
+      const inActive = navLists.some(nl => nl.contains(oldEl));
+      if (!inActive) oldEl.remove();
+    });
+
+    const listBox = navLists[0];
+    const nativeRows = getNativeNavItems(listBox);
+    const templateRow =
+      nativeRows.find(r => r.querySelectorAll('svg').length >= 2) || nativeRows[0];
+    if (!templateRow) return;
+
+    let navItem = document.getElementById(NAV_SETTINGS_ITEM_ID);
+    if (!navItem) {
+      injectStyles();
+      navItem = buildClonedNavSettingsItem(templateRow);
+    } else {
+      syncClonedCheckboxVisual(navItem, uiPrefs.sidebar);
+    }
+
+    if (listBox.dataset.thwNavDrop !== '1') {
+      listBox.dataset.thwNavDrop = '1';
+
+      listBox.addEventListener('dragover', e => {
+        if (!isDraggingNavSetting) return;
+        e.preventDefault();
+        e.stopPropagation();
+        if (e.dataTransfer) e.dataTransfer.dropEffect = 'move';
+
+        const rows = getNativeNavItems(listBox);
+        const line = ensureLineEl(SETTINGS_DROP_ID);
+        let beforeRow = null;
+        let newPos = { mode: 'bottom', target: '' };
+
+        for (let i = 0; i < rows.length; i++) {
+          const rect = rows[i].getBoundingClientRect();
+          if (e.clientY < rect.top + rect.height / 2) {
+            beforeRow = rows[i];
+            const label = getSettingsRowLabel(rows[i]);
+            newPos = i === 0
+              ? { mode: 'top', target: label }
+              : { mode: 'before', target: label };
+            break;
+          }
+        }
+        if (!beforeRow && rows.length > 0) {
+          newPos = { mode: 'after', target: getSettingsRowLabel(rows[rows.length - 1]) };
+        }
+        pendingNavDrop = { box: listBox, beforeRow, newPos };
+        if (beforeRow) listBox.insertBefore(line, beforeRow);
+        else listBox.appendChild(line);
+      });
+
+      listBox.addEventListener('drop', e => {
+        if (!isDraggingNavSetting) return;
+        e.preventDefault();
+        e.stopPropagation();
+        removeElById(SETTINGS_DROP_ID);
+        const liveItem = document.getElementById(NAV_SETTINGS_ITEM_ID);
+        if (pendingNavDrop && liveItem) {
+          const { box, beforeRow, newPos } = pendingNavDrop;
+          pendingNavDrop = null;
+          if (beforeRow) box.insertBefore(liveItem, beforeRow);
+          else box.appendChild(liveItem);
+          saveNavPos(newPos);
+          injectSidebarLink();
+        }
+      });
+    }
+
+    if (!isDraggingNavSetting) {
+      placeNavItemInListBox(listBox, navItem, getSavedNavPos());
+    }
   }
 
   function placeSettingItemInListBox(listBox, item, pos) {
@@ -804,8 +1189,14 @@
   }
 
   function injectInterfaceSettingsOption() {
+    if (isNativeSettingsDrag) return;
+
     const dialog = document.querySelector('.v-dialog--active');
     if (!dialog) return;
+
+    injectNavigationSettingsOption(dialog);
+
+    if (dialog.querySelector('.sortable-chosen, .sortable-ghost, .sortable-drag')) return;
 
     const resetBtn = Array.from(dialog.querySelectorAll('button')).find(
       b => b.textContent.trim().toUpperCase().includes('RESET LAYOUT')
@@ -827,6 +1218,11 @@
 
     const widgetLists = findDashboardWidgetLists(dialog);
     if (!widgetLists.length) return;
+
+    Array.from(document.querySelectorAll('#' + SETTINGS_ITEM_ID)).forEach(oldEl => {
+      const inActiveLists = widgetLists.some(wl => wl.contains(oldEl));
+      if (!inActiveLists) oldEl.remove();
+    });
 
     const allRows = widgetLists.flatMap(l => getNativeListItems(l));
     const draggableTemplate =
@@ -854,6 +1250,8 @@
       listEl.addEventListener('dragover', e => {
         if (!isDraggingSetting) return;
         e.preventDefault();
+        e.stopPropagation();
+        if (e.dataTransfer) e.dataTransfer.dropEffect = 'move';
         const box = findColumnListContainer(listEl);
         const rows = Array.from(box.children).filter(
           r => r.id !== SETTINGS_ITEM_ID && r.id !== SETTINGS_DROP_ID && countWidgetMatches(r) >= 1
@@ -889,12 +1287,14 @@
       listEl.addEventListener('drop', e => {
         if (!isDraggingSetting) return;
         e.preventDefault();
+        e.stopPropagation();
         removeElById(SETTINGS_DROP_ID);
-        if (pendingSettingDrop) {
+        const liveItem = document.getElementById(SETTINGS_ITEM_ID);
+        if (pendingSettingDrop && liveItem) {
           const { box, beforeRow, newPos } = pendingSettingDrop;
           pendingSettingDrop = null;
-          if (beforeRow) box.insertBefore(item, beforeRow);
-          else box.appendChild(item);
+          if (beforeRow) box.insertBefore(liveItem, beforeRow);
+          else box.appendChild(liveItem);
           savePos(newPos);
           placeCardInColumns(getDashboardColumns());
         }
@@ -912,21 +1312,25 @@
     isMutating = true;
     try {
       injectSidebarLink();
-      injectDashboardCard();
-      injectInterfaceSettingsOption();
+      if (!isNativeSettingsDrag) {
+        injectDashboardCard();
+        injectInterfaceSettingsOption();
+      }
     } finally {
       isMutating = false;
     }
   }
 
   function scheduleTick() {
-    if (isMutating || rafPending) return;
+    if (isMutating || rafPending || isNativeSettingsDrag) return;
     rafPending = true;
     requestAnimationFrame(tick);
   }
 
+  bindGlobalSettingsInterceptors();
+
   const observer = new MutationObserver(() => {
-    if (!isMutating) scheduleTick();
+    if (!isMutating && !isNativeSettingsDrag) scheduleTick();
   });
   observer.observe(document.body || document.documentElement, { childList: true, subtree: true });
   window.addEventListener('DOMContentLoaded', scheduleTick);
@@ -935,7 +1339,7 @@
 
   syncUiPrefsFromServer();
   setInterval(() => {
-    if (!document.hidden) {
+    if (!document.hidden && !isNativeSettingsDrag) {
       syncUiPrefsFromServer();
       if (isDashboardRoute() && uiPrefs.card) refreshCardData();
     }

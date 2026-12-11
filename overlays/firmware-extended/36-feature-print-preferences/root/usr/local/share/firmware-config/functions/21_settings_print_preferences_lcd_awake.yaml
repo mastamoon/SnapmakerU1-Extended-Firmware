@@ -1,0 +1,32 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+
+settings:
+  print_preferences:
+    items:
+      lcd_keep_awake:
+        label: Keep Screen Awake During Print
+        description: Keeps the touchscreen awake while a print is active and restores normal screen sleep afterward.
+        help_url: http://snapmakeru1-extended-firmware.pages.dev/tweaks#lcd-keep-awake-during-print
+        get_cmd:
+          - bash
+          - -c
+          - test -f /oem/printer_data/config/extended/lcd_keep_awake.enabled && echo "enabled" || echo "disabled"
+        options:
+          enabled:
+            label: Enabled
+            confirm: "Keep the Screen awake during prints?"
+            cmd:
+              - bash
+              - -xc
+              - |
+                mkdir -p /oem/printer_data/config/extended &&
+                touch /oem/printer_data/config/extended/lcd_keep_awake.enabled &&
+                /etc/init.d/S99lcd-keep-awake start
+          disabled:
+            label: Disabled
+            cmd:
+              - bash
+              - -xc
+              - |
+                rm -f /oem/printer_data/config/extended/lcd_keep_awake.enabled
+        default: disabled

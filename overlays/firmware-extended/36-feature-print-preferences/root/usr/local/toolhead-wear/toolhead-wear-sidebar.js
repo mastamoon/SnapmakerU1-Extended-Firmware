@@ -670,9 +670,11 @@
       const pick = ranked[0];
       const pickEl = card.querySelector('.thw-pick');
       if (pick && pickEl) {
-        const mStr = (Number(pick.d.filament_mm || 0) / 1000).toFixed(1);
+        const mStr = (Number(pick.d.filament_mm || 0) / 1000).toFixed(2);
+        const gStr = Number(pick.d.filament_g || 0).toFixed(2);
         const swStr = Number(pick.d.switch_count || 0);
-        pickEl.innerHTML = `💡 Best Pick: <strong>T${pick.i} (${esc(pick.mat)})</strong> — ${pick.score.toFixed(2)} pts (${mStr} m, ${swStr} swaps)`;
+        const pMeta = mode === "filament" ? `${mStr} m · ${gStr} g` : mode === "swaps" ? `${swStr} swaps` : `${mStr} m · ${gStr} g · ${swStr} swaps`;
+        pickEl.innerHTML = `💡 Best Pick: <strong>T${pick.i} (${esc(pick.mat)})</strong> — ${pick.score.toFixed(2)} pts (${pMeta})`;
       }
 
       const rowsEl = card.querySelector('.thw-rows');
@@ -680,8 +682,10 @@
         rowsEl.innerHTML = items.map(it => {
           const r = rankOf[it.i];
           const pct = maxScore > 0 ? Math.round((it.score / maxScore) * 100) : 0;
-          const mStr = (Number(it.d.filament_mm || 0) / 1000).toFixed(1);
+          const mStr = (Number(it.d.filament_mm || 0) / 1000).toFixed(2);
+          const gStr = Number(it.d.filament_g || 0).toFixed(2);
           const swStr = Number(it.d.switch_count || 0);
+          const rMeta = mode === "filament" ? `${mStr} m · ${gStr} g` : mode === "swaps" ? `${swStr} swaps` : `${mStr} m · ${gStr} g · ${swStr} swaps`;
           return `
             <div class="thw-row">
               <div class="thw-row-top">
@@ -692,7 +696,7 @@
                   <span class="thw-badge thw-b${r}">${RANKS[r]}</span>
                 </span>
                 <span class="thw-right">
-                  <span class="thw-meta">${mStr} m · ${swStr} swaps</span>
+                  <span class="thw-meta">${rMeta}</span>
                   <strong>${it.score.toFixed(2)} pts</strong>
                 </span>
               </div>

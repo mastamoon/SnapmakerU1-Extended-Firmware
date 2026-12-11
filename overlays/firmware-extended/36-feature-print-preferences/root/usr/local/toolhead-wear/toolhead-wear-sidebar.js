@@ -8,7 +8,8 @@
   const SETTINGS_ITEM_ID = 'thw-settings-item';
   const NAV_SETTINGS_ITEM_ID = 'thw-nav-settings-item';
   const SETTINGS_DROP_ID = 'thw-settings-drop';
-  const POS_KEY = 'thw_dash_pos_v1';
+  const POS_KEY = 'thw_dash_pos_v2';
+  const LEGACY_POS_KEY = 'thw_dash_pos_v1';
   const NAV_POS_KEY = 'thw_nav_pos_v1';
   const PREFS_KEY = 'thw_ui_prefs_v1';
 
@@ -103,17 +104,70 @@
     }[c]));
   }
 
-  function getSavedPos() {
-    try {
-      const raw = JSON.parse(localStorage.getItem(POS_KEY) || 'null');
-      if (raw && typeof raw === 'object' && Number.isInteger(raw.col)) return raw;
-    } catch (_e) {}
+  const BREAKPOINTS = ['mobile', 'tablet', 'desktop', 'widescreen'];
+
+  function defaultPosForBreakpoint(bp) {
+    if (bp === 'mobile') return { col: 0, mode: 'after', target: 'Status' };
     return { col: 1, mode: 'top', target: '' };
   }
 
-  function savePos(pos) {
+  function getLiveBreakpoint(colCount) {
+    const w = window.innerWidth || document.documentElement.clientWidth || 1280;
+    if (colCount >= 3 || w >= 1904) return 'widescreen';
+    if (w < 600 || colCount === 1) return 'mobile';
+    if (w < 960) return 'tablet';
+    return 'desktop';
+  }
+
+  function getSettingsDialogBreakpoint(dialog) {
+    if (!dialog) return getLiveBreakpoint();
+    const activeTabs = Array.from(dialog.querySelectorAll('.v-tab--active, [aria-selected="true"]'));
+    for (const tab of activeTabs) {
+      const t = (tab.textContent || '').trim().toLowerCase();
+      for (const bp of BREAKPOINTS) {
+        if (t.includes(bp)) return bp;
+      }
+    }
+    return getLiveBreakpoint();
+  }
+
+  function loadAllPosMap() {
     try {
-      localStorage.setItem(POS_KEY, JSON.stringify(pos));
+      const raw = JSON.parse(localStorage.getItem(POS_KEY) || 'null');
+      if (raw && typeof raw === 'object' && !Number.isInteger(raw.col)) {
+        return raw;
+      }
+    } catch (_e) {}
+    const migrated = {};
+    try {
+      const legacy = JSON.parse(localStorage.getItem(LEGACY_POS_KEY) || 'null');
+      if (legacy && typeof legacy === 'object' && Number.isInteger(legacy.col)) {
+        for (const bp of BREAKPOINTS) {
+          migrated[bp] = bp === 'mobile'
+            ? { col: 0, mode: legacy.mode || 'after', target: legacy.target || 'Status' }
+            : { ...legacy };
+        }
+      }
+    } catch (_e) {}
+    return migrated;
+  }
+
+  function getSavedPos(bp) {
+    const key = bp || getLiveBreakpoint();
+    const map = loadAllPosMap();
+    const entry = map[key];
+    if (entry && typeof entry === 'object' && Number.isInteger(entry.col)) {
+      return entry;
+    }
+    return defaultPosForBreakpoint(key);
+  }
+
+  function savePos(pos, bp) {
+    const key = bp || getLiveBreakpoint();
+    const map = loadAllPosMap();
+    map[key] = pos;
+    try {
+      localStorage.setItem(POS_KEY, JSON.stringify(map));
     } catch (_e) {}
   }
 
@@ -436,31 +490,92 @@
     return !h || h === '#' || h === '#/' || h.startsWith('#/?');
   }
 
+  const STATUS_TITLES = ['STATUS', 'STANDBY', 'PRINTING', 'PAUSED', 'COMPLETE', 'CANCELLED', 'ERROR', 'BUSY'];
+
+  function matchesTargetTitle(cardTitle, target) {
+    if (!cardTitle || !target) return false;
+    const c = cardTitle.trim().toUpperCase();
+    const t = target.trim().toUpperCase();
+    if (c === t) return true;
+    if (t === 'STATUS' && STATUS_TITLES.some(st => c === st || c.startsWith(st + ' '))) {
+      return true;
+    }
+    return false;
+  }
+
+  function findCardGridCol(card, main) {
+    let cur = card.parentElement;
+    while (cur && cur !== main) {
+      const cls = cur.className && typeof cur.className === 'string' ? cur.className : '';
+      const tokens = cls.trim().split(/\s+/);
+      const isCol = tokens.some(t => t === 'col' || t.startsWith('col-'));
+      const isRow = tokens.includes('row');
+      if (isCol && !isRow) {
+        return cur;
+      }
+      cur = cur.parentElement;
+    }
+    return card.parentElement;
+  }
+
   function getDashboardColumns() {
     const main = document.querySelector('.v-main');
     if (!main) return [];
-    const rows = Array.from(main.querySelectorAll('.row'));
-    for (const row of rows) {
-      const cols = Array.from(row.children).filter(
-        el => el.className && /\bcol-/.test(el.className) && el.querySelector('.v-card')
-      );
-      if (cols.length >= 2) return cols;
+    const cards = Array.from(main.querySelectorAll('.v-card')).filter(
+      c =>
+        c.id !== CARD_ID &&
+        !c.closest('.v-dialog') &&
+        !c.parentElement.closest('.v-card') &&
+        c.getClientRects().length > 0
+    );
+    if (!cards.length) return [];
+
+    const byCol = new Map();
+    for (const c of cards) {
+      const col = findCardGridCol(c, main);
+      if (!col) continue;
+      if (!byCol.has(col)) byCol.set(col, []);
+      byCol.get(col).push(c);
     }
-    const singleCol = main.querySelector('.row > [class*="col-"]');
-    return singleCol && singleCol.querySelector('.v-card') ? [singleCol] : [];
+
+    const allCols = Array.from(byCol.keys());
+    const leafCols = allCols.filter(col => !allCols.some(other => other !== col && col.contains(other)));
+
+    return leafCols.sort((a, b) => {
+      const ra = a.getBoundingClientRect();
+      const rb = b.getBoundingClientRect();
+      if (Math.abs(ra.left - rb.left) > 20) return ra.left - rb.left;
+      return ra.top - rb.top;
+    });
   }
 
   function getCardTitle(cardEl) {
     if (!cardEl) return '';
     const hdr = cardEl.querySelector('.v-toolbar__title, .v-card__title, .card-title, header');
-    const txt = (hdr ? hdr.textContent : cardEl.textContent || '').trim().split('\n')[0].trim();
+    const nl = String.fromCharCode(10);
+    const txt = (hdr ? hdr.textContent : cardEl.textContent || '').trim().split(nl)[0].trim();
     return txt.slice(0, 48);
   }
 
-  function getColumnNativeCards(col) {
-    return Array.from(col.children).filter(
-      el => el.id !== CARD_ID && el.classList && el.classList.contains('v-card')
+  function getColumnNativeCardEntries(col) {
+    const cards = Array.from(col.querySelectorAll('.v-card')).filter(
+      c => c.id !== CARD_ID && !c.parentElement.closest('.v-card') && c.getClientRects().length > 0
     );
+    const entries = [];
+    for (const card of cards) {
+      let anchor = card;
+      while (anchor && anchor.parentElement && anchor.parentElement !== col) {
+        anchor = anchor.parentElement;
+      }
+      if (anchor && anchor.parentElement === col) {
+        entries.push({ card, anchor, title: getCardTitle(card) });
+      }
+    }
+    return entries;
+  }
+
+  function getColumnNativeCards(col) {
+    return getColumnNativeCardEntries(col).map(e => e.card);
   }
 
   function removeElById(id) {
@@ -481,20 +596,25 @@
     const card = document.getElementById(CARD_ID);
     if (!card || !cols.length) return;
 
-    const pos = getSavedPos();
+    const bp = getLiveBreakpoint(cols.length);
+    const pos = getSavedPos(bp);
     const colIdx = Math.max(0, Math.min(Number(pos.col) || 0, cols.length - 1));
     const col = cols[colIdx];
-    const nativeCards = getColumnNativeCards(col);
+    const entries = getColumnNativeCardEntries(col);
 
     let refEl = null;
     if (pos.mode === 'top') {
-      refEl = nativeCards[0] || null;
+      const matched = cols.length === 1 && pos.target
+        ? entries.find(e => matchesTargetTitle(e.title, pos.target))
+        : null;
+      refEl = matched ? matched.anchor : (entries[0] ? entries[0].anchor : null);
     } else if (pos.mode === 'before' && pos.target) {
-      refEl = nativeCards.find(c => getCardTitle(c) === pos.target) || null;
+      const match = entries.find(e => matchesTargetTitle(e.title, pos.target));
+      refEl = match ? match.anchor : null;
     } else if (pos.mode === 'after' && pos.target) {
-      const match = nativeCards.find(c => getCardTitle(c) === pos.target);
+      const match = entries.find(e => matchesTargetTitle(e.title, pos.target));
       if (match) {
-        let nxt = match.nextElementSibling;
+        let nxt = match.anchor.nextElementSibling;
         while (nxt && nxt.id === CARD_ID) nxt = nxt.nextElementSibling;
         refEl = nxt;
       }
@@ -1206,8 +1326,12 @@
     if (resetBtn.dataset.thwResetBound !== '1') {
       resetBtn.dataset.thwResetBound = '1';
       resetBtn.addEventListener('click', () => {
+        const activeDialog = document.querySelector('.v-dialog--active');
+        const bp = getSettingsDialogBreakpoint(activeDialog);
+        const map = loadAllPosMap();
+        delete map[bp];
         try {
-          localStorage.removeItem(POS_KEY);
+          localStorage.setItem(POS_KEY, JSON.stringify(map));
         } catch (_e) {}
         updateServerUiFlag({ card: true });
         setTimeout(() => {
@@ -1231,7 +1355,8 @@
       allRows[0];
     if (!draggableTemplate) return;
 
-    const pos = getSavedPos();
+    const activeBp = getSettingsDialogBreakpoint(dialog);
+    const pos = getSavedPos(activeBp);
     const targetList = widgetLists[Math.max(0, Math.min(Number(pos.col) || 0, widgetLists.length - 1))];
     const listBox = findColumnListContainer(targetList);
 
@@ -1258,7 +1383,8 @@
         );
         const line = ensureLineEl(SETTINGS_DROP_ID);
         let beforeRow = null;
-        const effectiveCol = widgetLists.length === 1 ? (getSavedPos().col || 0) : cIdx;
+        const curBp = getSettingsDialogBreakpoint(dialog);
+        const effectiveCol = cIdx;
         let newPos = { col: effectiveCol, mode: 'bottom', target: '' };
 
         for (let i = 0; i < rows.length; i++) {
@@ -1295,7 +1421,8 @@
           pendingSettingDrop = null;
           if (beforeRow) box.insertBefore(liveItem, beforeRow);
           else box.appendChild(liveItem);
-          savePos(newPos);
+          const dropBp = getSettingsDialogBreakpoint(dialog);
+          savePos(newPos, dropBp);
           placeCardInColumns(getDashboardColumns());
         }
       });
@@ -1328,6 +1455,7 @@
   }
 
   bindGlobalSettingsInterceptors();
+  window.addEventListener('resize', () => scheduleTick());
 
   const observer = new MutationObserver(() => {
     if (!isMutating && !isNativeSettingsDrag) scheduleTick();

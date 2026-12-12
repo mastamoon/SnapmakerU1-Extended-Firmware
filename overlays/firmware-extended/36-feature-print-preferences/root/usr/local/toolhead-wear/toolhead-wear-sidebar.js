@@ -662,10 +662,18 @@
         return { i, d, mat, score: Number(d.score || 0) };
       });
 
-      const ranked = [...items].sort((a, b) => a.score - b.score || a.i - b.i);
+      const totMm = items.reduce((s, it) => s + Number(it.d.filament_mm || 0), 0);
+      const totSwaps = items.reduce((s, it) => s + Number(it.d.switch_count || 0), 0);
+      items.forEach(it => {
+        const fPct = totMm > 0 ? (Number(it.d.filament_mm || 0) / totMm) * 100 : 0;
+        const sPct = totSwaps > 0 ? (Number(it.d.switch_count || 0) / totSwaps) * 100 : 0;
+        it.sharePct = mode === "filament" ? fPct : mode === "swaps" ? sPct : (0.5 * fPct + 0.5 * sPct);
+      });
+
+      const ranked = [...items].sort((a, b) => a.sharePct - b.sharePct || a.i - b.i);
       const rankOf = {};
       ranked.forEach((it, r) => { rankOf[it.i] = r; });
-      const maxScore = ranked.reduce((mx, it) => Math.max(mx, it.score), 0);
+      const maxSharePct = ranked.reduce((mx, it) => Math.max(mx, it.sharePct), 0);
 
       const pick = ranked[0];
       const pickEl = card.querySelector('.thw-pick');
@@ -674,14 +682,15 @@
         const gStr = Number(pick.d.filament_g || 0).toFixed(2);
         const swStr = Number(pick.d.switch_count || 0);
         const pMeta = mode === "filament" ? `${mStr} m · ${gStr} g` : mode === "swaps" ? `${swStr} swaps` : `${mStr} m · ${gStr} g · ${swStr} swaps`;
-        pickEl.innerHTML = `💡 Best Pick: <strong>T${pick.i} (${esc(pick.mat)})</strong> — ${pick.score.toFixed(2)} pts (${pMeta})`;
+        const totStr = mode === "filament" ? `${(totMm / 1000).toFixed(2)} m` : mode === "swaps" ? `${totSwaps} swaps` : `${(totMm / 1000).toFixed(2)} m · ${totSwaps} swaps`;
+        pickEl.innerHTML = `💡 Best Pick: <strong>T${pick.i} (${esc(pick.mat)})</strong> — ${pick.sharePct.toFixed(1)}% (${pMeta}) · Total: ${totStr}`;
       }
 
       const rowsEl = card.querySelector('.thw-rows');
       if (rowsEl) {
         rowsEl.innerHTML = items.map(it => {
           const r = rankOf[it.i];
-          const pct = maxScore > 0 ? Math.round((it.score / maxScore) * 100) : 0;
+          const barPct = maxSharePct > 0 ? Math.round((it.sharePct / maxSharePct) * 100) : 0;
           const mStr = (Number(it.d.filament_mm || 0) / 1000).toFixed(2);
           const gStr = Number(it.d.filament_g || 0).toFixed(2);
           const swStr = Number(it.d.switch_count || 0);
@@ -697,10 +706,10 @@
                 </span>
                 <span class="thw-right">
                   <span class="thw-meta">${rMeta}</span>
-                  <strong>${it.score.toFixed(2)} pts</strong>
+                  <strong>${it.sharePct.toFixed(1)}%</strong>
                 </span>
               </div>
-              <div class="thw-track"><div class="thw-fill thw-r${r}" style="width:${pct}%"></div></div>
+              <div class="thw-track"><div class="thw-fill thw-r${r}" style="width:${barPct}%"></div></div>
             </div>`;
         }).join('');
       }

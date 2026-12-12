@@ -21,12 +21,15 @@ settings:
               - |
                 mkdir -p /oem/printer_data/config/extended &&
                 touch /oem/printer_data/config/extended/lcd_keep_awake.enabled &&
-                /etc/init.d/S99lcd-keep-awake start
+                /etc/init.d/S99lcd-keep-awake start &&
+                /usr/local/bin/sync-print-preferences-update-manager.sh
           disabled:
             label: Disabled
             cmd:
               - bash
               - -xc
               - |
-                rm -f /oem/printer_data/config/extended/lcd_keep_awake.enabled
+                rm -f /oem/printer_data/config/extended/lcd_keep_awake.enabled &&
+                /etc/init.d/S99lcd-keep-awake stop &&
+                /usr/local/bin/sync-print-preferences-update-manager.sh
         default: disabled

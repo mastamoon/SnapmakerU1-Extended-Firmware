@@ -60,21 +60,43 @@
     } catch (_e) {}
   }
 
+  let serviceDisabled = false;
+  let bootRetries = 0;
+
+  function removeInjectedUi() {
+    [LINK_ID, CARD_ID, 'thw-settings-opt', 'thw-interface-row'].forEach(id => {
+      const el = id && document.getElementById(id);
+      if (el) el.remove();
+    });
+  }
+
   async function syncUiPrefsFromServer() {
-    if (inFlightPrefUpdates > 0) return;
     try {
-      const res = await fetch('/toolhead-wear/api/sidebar');
-      if (!res.ok || inFlightPrefUpdates > 0) return;
+      const res = await fetch('/toolhead-wear/api/ui', { cache: 'no-store' });
+      if (!res.ok) {
+        serviceDisabled = true;
+        saveUiPrefs({ sidebar: false, card: false });
+        removeInjectedUi();
+        if ((res.status === 502 || res.status === 503) && bootRetries < 6) {
+          bootRetries += 1;
+          setTimeout(syncUiPrefsFromServer, 1500);
+        }
+        return;
+      }
       const data = await res.json();
-      if (inFlightPrefUpdates > 0) return;
-      const next = {
-        sidebar: Boolean(data.sidebar),
-        card: Boolean(data.card)
-      };
-      const changed = next.sidebar !== uiPrefs.sidebar || next.card !== uiPrefs.card;
-      saveUiPrefs(next);
-      if (changed) scheduleTick();
-    } catch (_e) {}
+      const wasDisabled = serviceDisabled;
+      serviceDisabled = false;
+      bootRetries = 0;
+      saveUiPrefs({ sidebar: data.sidebar !== false, card: data.card !== false });
+      scheduleTick();
+      if (wasDisabled || uiPrefs.card) {
+        setTimeout(() => { if (isDashboardRoute() && uiPrefs.card) refreshCardData(); }, 150);
+      }
+    } catch (_e) {
+      serviceDisabled = true;
+      saveUiPrefs({ sidebar: false, card: false });
+      removeInjectedUi();
+    }
   }
 
   async function updateServerUiFlag(patch) {
@@ -1284,7 +1306,8 @@
           if (beforeRow) box.insertBefore(liveItem, beforeRow);
           else box.appendChild(liveItem);
           saveNavPos(newPos);
-          injectSidebarLink();
+          if (serviceDisabled) { removeInjectedUi(); return; }
+        injectSidebarLink();
         }
       });
     }

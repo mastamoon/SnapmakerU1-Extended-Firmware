@@ -1,32 +1,35 @@
 #!/bin/sh
+
+# Escape caller cgroup (e.g. ext/firmware-config 48M limit) so spawned daemons run in root cgroup
+[ -w /sys/fs/cgroup/cgroup.procs ] && echo $$ > /sys/fs/cgroup/cgroup.procs 2>/dev/null || true
 DAEMON="/usr/local/toolhead-wear/toolhead-wear-tracker.py"
 PIDFILE="/var/run/toolhead-wear-tracker.pid"
 ENABLED_FLAG="/oem/printer_data/config/extended/toolhead_wear_balance.enabled"
-SIDEBAR_FLAG="/oem/printer_data/config/extended/toolhead_wear_sidebar.enabled"
 SIDEBAR_SRC="/usr/local/toolhead-wear/nginx-sidebar.conf"
 SIDEBAR_DST="/etc/nginx/fluidd.d/toolhead-wear-sidebar.conf"
+SCRIPT_TAG='<script defer src="/toolhead-wear-sidebar.js"></script>'
 
-sync_sidebar() {
-  if [ -f "$ENABLED_FLAG" ] && [ -f "$SIDEBAR_FLAG" ] && [ -f "$SIDEBAR_SRC" ]; then
-    cp "$SIDEBAR_SRC" "$SIDEBAR_DST"
-  else
-    rm -f "$SIDEBAR_DST"
-  fi
+sync_ui_hook() {
+  [ -f "$SIDEBAR_SRC" ] && cp "$SIDEBAR_SRC" "$SIDEBAR_DST"
+  for idx in /home/lava/mainsail/index.html /home/lava/fluidd/index.html; do
+    if [ -f "$idx" ] && ! grep -q "toolhead-wear-sidebar.js" "$idx"; then
+      sed -i "s|</body>|${SCRIPT_TAG}</body>|" "$idx"
+    fi
+  done
 }
 
 chmod -R a+rX /usr/local/toolhead-wear 2>/dev/null || true
 
 case "$1" in
   start)
+    sync_ui_hook
     if [ ! -f "$ENABLED_FLAG" ]; then
-      rm -f "$SIDEBAR_DST"
       exit 0
     fi
-    sync_sidebar
     if [ -f "$PIDFILE" ] && kill -0 "$(cat "$PIDFILE")" 2>/dev/null; then
       exit 0
     fi
-    nohup /usr/bin/python3 "$DAEMON" >/var/log/toolhead-wear.log 2>&1 &
+    nohup /usr/bin/python3 -B "$DAEMON" </dev/null >/var/log/toolhead-wear.log 2>&1 &
     echo $! > "$PIDFILE"
     ;;
   stop)
@@ -34,7 +37,7 @@ case "$1" in
       kill "$(cat "$PIDFILE")" 2>/dev/null || true
       rm -f "$PIDFILE"
     fi
-    for pid in $(pgrep -f "/usr/bin/python3 /usr/local/toolhead-wear/toolhead-wear-tracker.py" 2>/dev/null); do
+    for pid in $(pgrep -f "/usr/bin/python3 -B /usr/local/toolhead-wear/toolhead-wear-tracker.py" 2>/dev/null); do
       kill "$pid" 2>/dev/null || true
     done
     ;;

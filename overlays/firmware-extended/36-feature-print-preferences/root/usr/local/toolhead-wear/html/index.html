@@ -261,10 +261,18 @@ async function loadAll(){
     };
   });
 
-  const ranked=[...items].sort((a,b)=>a.score-b.score||a.i-b.i);
+  const totMm=items.reduce((s,it)=>s+Number(it.d.filament_mm||0),0);
+  const totSwaps=items.reduce((s,it)=>s+Number(it.d.switch_count||0),0);
+  items.forEach(it=>{
+    const fPct=totMm>0?(Number(it.d.filament_mm||0)/totMm)*100:0;
+    const sPct=totSwaps>0?(Number(it.d.switch_count||0)/totSwaps)*100:0;
+    it.sharePct=mode==="filament"?fPct:mode==="swaps"?sPct:(0.5*fPct+0.5*sPct);
+  });
+
+  const ranked=[...items].sort((a,b)=>a.sharePct-b.sharePct||a.i-b.i);
   const rankOf={};
   ranked.forEach((item,r)=>{rankOf[item.i]=r;});
-  const maxScore=ranked.reduce((mx,item)=>Math.max(mx,item.score),0);
+  const maxSharePct=ranked.reduce((mx,item)=>Math.max(mx,item.sharePct),0);
 
   const pick=ranked[0];
   const pickText=document.getElementById("pickText");
@@ -274,16 +282,17 @@ async function loadAll(){
     const gStr=Number(pick.d.filament_g||0).toFixed(2);
     const swStr=Number(pick.d.switch_count||0);
     const pMeta=mode==="filament"?`${mStr} m · ${gStr} g`:mode==="swaps"?`${swStr} swaps`:`${mStr} m · ${gStr} g · ${swStr} swaps`;
-    pickText.innerHTML=`Best Pick for Single-Color Print: <strong>T${pick.i} (${esc(pick.mat)})</strong> — Lowest Wear (${pick.score.toFixed(2)} pts, ${pMeta})`;
-    pickHint.textContent=`Mode: ${MODE_HINTS[mode]||mode}`;
+    pickText.innerHTML=`Best Pick for Single-Color Print: <strong>T${pick.i} (${esc(pick.mat)})</strong> — Lowest Share (${pick.sharePct.toFixed(1)}%, ${pMeta})`;
+    const totStr=mode==="filament"?`${(totMm/1000).toFixed(2)} m`:mode==="swaps"?`${totSwaps} swaps`:`${(totMm/1000).toFixed(2)} m · ${totSwaps} swaps`;
+    pickHint.textContent=`Share of Machine Total: ${totStr}`;
   }
 
   const g=document.getElementById("grid");
   g.innerHTML="";
   items.forEach(item=>{
     const r=rankOf[item.i];
-    const {i,d,mat,score}=item;
-    const pct=maxScore>0?Math.round((score/maxScore)*100):0;
+    const {i,d,mat,sharePct}=item;
+    const barPct=maxSharePct>0?Math.round((sharePct/maxSharePct)*100):0;
     const hwId=String(d.hardware_id||"Unknown").replace(/[^A-Za-z0-9_-]/g,"");
     const meters=(Number(d.filament_mm||0)/1000).toFixed(2);
     const grams=Number(d.filament_g||0).toFixed(2);
@@ -301,10 +310,10 @@ async function loadAll(){
       </div>
       <div class="score-block">
         <div class="score-row">
-          <div class="score-val">${score.toFixed(2)}<span class="score-unit">pts</span></div>
-          <span class="score-pct rank-${r}" title="Relative to highest-wear toolhead">${pct}%</span>
+          <div class="score-val">${sharePct.toFixed(1)}<span class="score-unit">%</span></div>
+          <span class="score-pct rank-${r}" title="Share of total machine wear">of total</span>
         </div>
-        <div class="bar-track"><div class="bar-fill rank-${r}" style="width:${pct}%"></div></div>
+        <div class="bar-track"><div class="bar-fill rank-${r}" style="width:${barPct}%"></div></div>
       </div>
       <div class="stats">
         <div class="stat-row"><span class="muted">Filament</span><span>${meters} m (${grams} g)</span></div>

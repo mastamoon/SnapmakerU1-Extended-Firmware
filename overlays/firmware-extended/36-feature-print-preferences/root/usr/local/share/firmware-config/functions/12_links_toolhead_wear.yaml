@@ -2,7 +2,7 @@ links:
   toolhead-wear:
     url: /toolhead-wear/
     icon: "⚖️"
-    label: Toolhead Wear Tracker
+    label: Toolhead Usage Monitor
     condition:
       setting: toolhead_wear_enabled
       value: enabled

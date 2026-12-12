@@ -1,11 +1,18 @@
 #!/bin/sh
+
+# Escape caller cgroup (e.g. ext/firmware-config 48M limit) so spawned daemons run in root cgroup
+[ -w /sys/fs/cgroup/cgroup.procs ] && echo $$ > /sys/fs/cgroup/cgroup.procs 2>/dev/null || true
 # SPDX-License-Identifier: GPL-3.0-or-later
 
 NAME="lcd-keep-awake"
 DAEMON="/usr/local/lcd-keep-awake/lcd-keep-awake.py"
 PIDFILE="/var/run/$NAME.pid"
+ENABLED_FLAG="/oem/printer_data/config/extended/lcd_keep_awake.enabled"
 
 start() {
+    if [ ! -f "$ENABLED_FLAG" ]; then
+        return 0
+    fi
     printf "Starting $NAME: "
     if [ -f "$PIDFILE" ] && kill -0 "$(cat "$PIDFILE")" 2>/dev/null; then
         echo "already running"

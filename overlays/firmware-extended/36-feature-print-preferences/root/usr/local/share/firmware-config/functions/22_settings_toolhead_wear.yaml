@@ -3,7 +3,7 @@
 # SPDX-FileCopyrightText: Copyright (c) 2026 @paxx12
 
 settings:
-  toolhead_wear:
+  toolhead_usage:
     items:
       toolhead_wear_enabled:
         label: Enable Toolhead Usage Monitor
@@ -21,20 +21,17 @@ settings:
               - |
                 mkdir -p /oem/printer_data/config/extended &&
                 chmod 755 /oem/printer_data/config/extended &&
-                touch /oem/printer_data/config/extended/toolhead_wear_balance.enabled &&
+                touch /oem/printer_data/config/extended/toolhead_wear_balance.enabled /oem/printer_data/config/extended/toolhead_wear_sidebar.enabled /oem/printer_data/config/extended/toolhead_wear_card.enabled &&
                 chmod 644 /oem/printer_data/config/extended/toolhead_wear_balance.enabled &&
-                /etc/init.d/S99toolhead-wear start
+                /etc/init.d/S99toolhead-wear start &&
+                /usr/local/bin/sync-print-preferences-update-manager.sh
           disabled:
             label: Disabled
             cmd:
               - bash
               - -xc
               - |
-                rm -f /oem/printer_data/config/extended/toolhead_wear_balance.enabled /oem/printer_data/config/extended/toolhead_wear_sidebar.enabled &&
-                /etc/init.d/S99toolhead-wear stop;
-                rm -f /etc/nginx/fluidd.d/toolhead-wear-sidebar.conf &&
-                if [ -f /home/lava/mainsail/index.html ]; then
-                  sed -i 's|<script defer src="/toolhead-wear-sidebar.js"></script>||g' /home/lava/mainsail/index.html
-                fi &&
-                /etc/init.d/S50nginx reload
+                rm -f /oem/printer_data/config/extended/toolhead_wear_balance.enabled &&
+                /etc/init.d/S99toolhead-wear stop &&
+                /usr/local/bin/sync-print-preferences-update-manager.sh
         default: disabled

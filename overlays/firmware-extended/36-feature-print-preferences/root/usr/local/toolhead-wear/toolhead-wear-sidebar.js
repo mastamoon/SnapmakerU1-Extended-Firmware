@@ -448,8 +448,8 @@
       item.classList.remove('v-list-item--active', 'primary--text');
 
       const title = item.querySelector('.v-list-item__title');
-      if (title) title.textContent = 'Toolhead Wear';
-      else item.textContent = 'Toolhead Wear';
+      if (title) title.textContent = 'Toolhead Usage';
+      else item.textContent = 'Toolhead Usage';
 
       const svg = item.querySelector('svg');
       if (svg) {
@@ -747,7 +747,7 @@
         <div class="thw-title-group">
           <a class="thw-title" href="/toolhead-wear/">
             <svg viewBox="0 0 24 24"><path d="${ICON_PATH}"></path></svg>
-            <span>Toolhead Wear</span>
+            <span>Toolhead Usage Monitor</span>
           </a>
         </div>
         <div class="thw-actions">
@@ -1083,7 +1083,7 @@
       el => el.children.length === 0 && el.textContent.trim().length > 0
     );
     if (leaves.length > 0) {
-      leaves[0].textContent = 'Toolhead Wear';
+      leaves[0].textContent = 'Toolhead Usage';
       leaves[0].style.whiteSpace = 'nowrap';
       leaves[0].style.overflow = 'hidden';
       leaves[0].style.textOverflow = 'ellipsis';
@@ -1148,7 +1148,7 @@
       el => el.children.length === 0 && el.textContent.trim().length > 0
     );
     if (leaves.length > 0) {
-      leaves[0].textContent = 'Toolhead Wear';
+      leaves[0].textContent = 'Toolhead Usage';
       leaves[0].style.whiteSpace = 'nowrap';
       leaves[0].style.overflow = 'hidden';
       leaves[0].style.textOverflow = 'ellipsis';

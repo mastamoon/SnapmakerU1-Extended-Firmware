@@ -6,8 +6,8 @@ settings:
   toolhead_wear:
     items:
       toolhead_wear_enabled:
-        label: Enable Toolhead Wear
-        description: Enable or disable the Toolhead Wear tracker service and web UI.
+        label: Enable Toolhead Usage Monitor
+        description: Enable or disable the Toolhead Usage Monitor service and web UI.
         get_cmd:
           - bash
           - -c

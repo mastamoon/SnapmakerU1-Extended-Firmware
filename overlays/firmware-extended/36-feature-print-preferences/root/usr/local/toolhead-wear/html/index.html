@@ -3,7 +3,7 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
-<title>Toolhead Wear Tracker</title>
+<title>Toolhead Usage Monitor</title>
 <style>
   :root{
     --bg:#121417;
@@ -114,16 +114,16 @@
   <header>
     <div class="title-wrap">
       <a href="/" class="btn-link">← Back</a>
-      <h1>⚖️ Toolhead Wear Tracker</h1>
+      <h1>⚖️ Toolhead Usage Monitor</h1>
     </div>
     <div class="controls">
       <div class="mode-group" role="group" aria-label="Wear Score Mode">
         <button id="mode-filament" onclick="setScoreMode('filament')" title="1.00 pt per 100 m of filament">Filament</button>
-        <button id="mode-swaps" onclick="setScoreMode('swaps')" title="1.00 pt per 100 dock swaps">Dock Swaps</button>
-        <button id="mode-hybrid" onclick="setScoreMode('hybrid')" title="50% Filament + 50% Dock Swaps">Hybrid</button>
+        <button id="mode-swaps" onclick="setScoreMode('swaps')" title="1.00 pt per 100 toolhead swaps">Toolhead Swaps</button>
+        <button id="mode-hybrid" onclick="setScoreMode('hybrid')" title="50% Filament + 50% Toolhead Swaps">Hybrid</button>
       </div>
       <button onclick="openBackupModal()" title="Download JSON backup of all or selected toolheads">⬇ Backup</button>
-      <button onclick="document.getElementById('restoreFile').click()" title="Restore toolhead wear data from a JSON backup">⬆ Restore</button>
+      <button onclick="document.getElementById('restoreFile').click()" title="Restore toolhead usage data from a JSON backup">⬆ Restore</button>
       <input type="file" id="restoreFile" accept=".json,application/json" style="display:none" onchange="handleRestoreFile(event)">
       <button id="sbBtn" onclick="toggleUiOption('sidebar')">Sidebar: ...</button>
       <button id="cardBtn" onclick="toggleUiOption('card')">Dashboard Card: ...</button>
@@ -145,7 +145,7 @@
 
 <div id="backupModal" class="modal-backdrop" onclick="if(event.target===this)closeBackupModal()">
   <div class="modal info" role="dialog" aria-modal="true" aria-labelledby="backupTitle">
-    <h2 id="backupTitle">⬇ Backup Toolhead Wear</h2>
+    <h2 id="backupTitle">⬇ Backup Toolhead Usage</h2>
     <p>Choose whether to export all docked toolheads at once or select individual toolheads to back up.</p>
     <div class="choice-list">
       <label id="choiceAllCard" class="choice-card selected" onclick="setBackupScope('all')">
@@ -173,7 +173,7 @@
 
 <div id="resetModal" class="modal-backdrop" onclick="if(event.target===this)closeResetModal()">
   <div class="modal" role="dialog" aria-modal="true" aria-labelledby="modalTitle">
-    <h2 id="modalTitle">⚠️ Warning: Reset Toolhead Wear?</h2>
+    <h2 id="modalTitle">⚠️ Warning: Reset Toolhead Usage?</h2>
     <p>This will permanently zero out the wear score, filament usage, and dock swap count recorded for this physical toolhead. Only continue if you replaced the nozzle or installed a new toolhead.</p>
     <div class="modal-meta">
       <div class="meta-row"><span class="muted">Toolhead Slot</span><strong id="mSlot">-</strong></div>
@@ -189,7 +189,7 @@
 
 <div id="restoreModal" class="modal-backdrop" onclick="if(event.target===this)closeRestoreModal()">
   <div class="modal info" role="dialog" aria-modal="true" aria-labelledby="restoreTitle">
-    <h2 id="restoreTitle">⬆ Restore Toolhead Wear Backup</h2>
+    <h2 id="restoreTitle">⬆ Restore Toolhead Usage Backup</h2>
     <p id="restoreNote">Select which toolhead record(s) from this backup to restore.</p>
     <div class="modal-meta" id="restoreMeta"></div>
     <div class="modal-actions">
@@ -201,7 +201,7 @@
 
 <script>
 const NAMES=["extruder","extruder1","extruder2","extruder3"];
-const RANKS=["Lowest Wear","Low Wear","Moderate Wear","Highest Wear"];
+const RANKS=["Lowest Usage","Low Usage","Moderate Usage","Highest Usage"];
 const MODE_HINTS={
   filament:"1 pt / 100 m",
   swaps:"1 pt / 100 swaps",
@@ -311,14 +311,14 @@ async function loadAll(){
       <div class="score-block">
         <div class="score-row">
           <div class="score-val">${sharePct.toFixed(1)}<span class="score-unit">%</span></div>
-          <span class="score-pct rank-${r}" title="Share of total machine wear">of total</span>
+          <span class="score-pct rank-${r}" title="Share of total machine usage">of total</span>
         </div>
         <div class="bar-track"><div class="bar-fill rank-${r}" style="width:${barPct}%"></div></div>
       </div>
       <div class="stats">
-        <div class="stat-row"><span class="muted">Filament</span><span>${meters} m (${grams} g)</span></div>
-        <div class="stat-row"><span class="muted">Dock Swaps</span><span>${swaps}</span></div>
-        <div class="stat-row"><span class="muted">ID</span><span class="hw-id" title="${esc(hwId)}">${esc(hwId)}</span></div>
+        ${mode!=="swaps"?`<div class="stat-row"><span class="muted">Filament</span><span>${meters} m (${grams} g)</span></div>`:""}
+        ${mode!=="filament"?`<div class="stat-row"><span class="muted">Toolhead Swaps</span><span>${swaps}</span></div>`:""}
+        <div class="stat-row"><span class="muted">Serial ID</span><span class="hw-id" title="${esc(hwId)}">${esc(hwId)}</span></div>
       </div>
       <button class="btn-reset-card" onclick="openResetModal(${i})">Reset T${i}</button>`;
     g.appendChild(c);
@@ -496,9 +496,9 @@ function updateRestoreState(){
   btn.disabled=checked.length===0;
   btn.textContent=allChecked && !isPartialFile?"Restore All":`Restore Selected (${checked.length})`;
   if(allChecked && !isPartialFile){
-    note.textContent="This will overwrite all toolhead wear counters with the full backup and match them to your docked hardware IDs.";
+    note.textContent="This will overwrite all toolhead usage counters with the full backup and match them to your docked hardware IDs.";
   }else{
-    note.textContent="Only the checked toolhead(s) will be updated by matching STM32 Hardware ID. Unchecked toolheads will keep their current wear data.";
+    note.textContent="Only the checked toolhead(s) will be updated by matching STM32 Hardware ID. Unchecked toolheads will keep their current usage data.";
   }
 }
 

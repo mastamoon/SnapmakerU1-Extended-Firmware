@@ -33,8 +33,8 @@
       <button id="modToggle" class="btn" onclick="toggleMod()">Loading...</button>
     </div>
     <div class="row">
-      <div><div class="title">Live Test</div><div class="sub">Preview current pulse on the printer</div></div>
-      <button id="testToggleBtn" class="btn ok" style="min-width:96px;" onclick="toggleLiveTest()">Test</button>
+      <div><div class="title">Stop Pulse</div><div class="sub">Turn off active chamber LED animation</div></div>
+      <button class="btn off" style="min-width:96px;" onclick="runGcode('STOP_LED_PULSE','LED stopped')">Stop</button>
     </div>
   </div>
   <div class="card">

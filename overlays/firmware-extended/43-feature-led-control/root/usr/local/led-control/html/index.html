@@ -41,7 +41,7 @@
     </div>
   </div>
   <div class="card">
-    <div class="title">Presets</div>
+    <div class="row"><div><div class="title">Factory Presets</div><div class="sub">Built-in defaults (read-only)</div></div></div>
     <div class="presets">
       <button id="p1" class="btn" onclick="selectPreset(1,'PULSE_FAST_BELL')">Fast Bell (4.2s)</button>
       <button id="p2" class="btn" onclick="selectPreset(2,'PULSE_SLOW_BELL')">Slow Bell (6.2s)</button>
@@ -50,14 +50,14 @@
   </div>
   <div class="card">
     <div class="row">
-      <div><div class="title">Custom Bell Tuning (Mode 1)</div><div class="sub">Adjust sliders and click Apply &amp; Save</div></div>
-      <button class="btn active" onclick="applyTuning()">Apply &amp; Save</button>
+      <div><div class="title">Custom Bell Tuning (Mode 1)</div><div class="sub">Adjust sliders and click Apply to preview, or save as a profile below</div></div>
+      <button class="btn active" onclick="applyTuning()">Apply</button>
     </div>
-    <div class="sr"><label>Period (s)</label><input id="period" type="range" min="1.0" max="10.0" step="0.1" oninput="syncVals()"><span class="val" id="period_v"></span></div>
-    <div class="sr"><label>Width</label><input id="width" type="range" min="0.5" max="8.0" step="0.1" oninput="syncVals()"><span class="val" id="width_v"></span></div>
-    <div class="sr"><label>Gamma</label><input id="gamma" type="range" min="1.0" max="4.0" step="0.1" oninput="syncVals()"><span class="val" id="gamma_v"></span></div>
-    <div class="sr"><label>Min Brightness</label><input id="min_b" type="range" min="0.00" max="0.50" step="0.01" oninput="syncVals()"><span class="val" id="min_b_v"></span></div>
-    <div class="sr"><label>Max Brightness</label><input id="max_b" type="range" min="0.20" max="1.00" step="0.01" oninput="syncVals()"><span class="val" id="max_b_v"></span></div>
+    <div class="sr"><label>Period (s)</label><input id="period" type="range" min="1.0" max="10.0" step="0.1" oninput="onSliderInput()"><span class="val" id="period_v"></span></div>
+    <div class="sr"><label>Width</label><input id="width" type="range" min="0.5" max="8.0" step="0.1" oninput="onSliderInput()"><span class="val" id="width_v"></span></div>
+    <div class="sr"><label>Gamma</label><input id="gamma" type="range" min="1.0" max="4.0" step="0.1" oninput="onSliderInput()"><span class="val" id="gamma_v"></span></div>
+    <div class="sr"><label>Min Brightness</label><input id="min_b" type="range" min="0.00" max="0.50" step="0.01" oninput="onSliderInput()"><span class="val" id="min_b_v"></span></div>
+    <div class="sr"><label>Max Brightness</label><input id="max_b" type="range" min="0.20" max="1.00" step="0.01" oninput="onSliderInput()"><span class="val" id="max_b_v"></span></div>
   </div>
   <div class="card">
     <div class="row">
@@ -72,25 +72,34 @@
   <div id="status">Connecting to Moonraker...</div>
 </div>
 <script>
+const SLIDERS = ['period','width','gamma','min_b','max_b'];
 let state = { enabled:1, mode:1, period:4.2, width:2.8, gamma:2.2, min_b:0.02, max_b:1.0 };
+let customDirty = false;
 const $ = id => document.getElementById(id);
 const setStatus = m => $('status').textContent = m;
+const matchesPreset = m => state.mode === m && SLIDERS.every(k => Math.abs(state[k] - PRESETS[m][k]) < 0.005);
+const readSliders = () => SLIDERS.forEach(k => state[k] = Number($(k).value));
 function syncVals() {
-  ['period','width','gamma','min_b','max_b'].forEach(k => $(k+'_v').textContent = Number($(k).value).toFixed(k.includes('_b')?2:1));
+  SLIDERS.forEach(k => $(k+'_v').textContent = Number($(k).value).toFixed(k.includes('_b')?2:1));
+}
+function onSliderInput() {
+  customDirty = true; activeProfile = null; readSliders(); syncVals();
+  [1,2,3].forEach(m => $('p'+m).className = 'btn'); renderProfiles();
+  setStatus('Unsaved custom values — click Apply to preview or Save as a profile.');
 }
 function render() {
   $('modToggle').textContent = state.enabled ? 'Mod: ON' : 'Mod: OFF';
   $('modToggle').className = 'btn ' + (state.enabled ? 'ok' : 'off');
-  [1,2,3].forEach(m => $('p'+m).className = 'btn' + (!activeProfile && state.mode===m ? ' active' : ''));
+  [1,2,3].forEach(m => $('p'+m).className = 'btn' + (!customDirty && !activeProfile && matchesPreset(m) ? ' active' : ''));
   if (typeof renderProfiles === 'function') renderProfiles();
-  ['period','width','gamma','min_b','max_b'].forEach(k => $(k).value = state[k]);
+  SLIDERS.forEach(k => $(k).value = state[k]);
   syncVals();
 }
 async function loadState() {
   try {
     const r = await fetch('/printer/objects/query?gcode_macro%20_LED_PULSE_STATE');
     const s = (await r.json()).result.status['gcode_macro _LED_PULSE_STATE'];
-    if (s) { Object.keys(state).forEach(k => state[k] = Number(s[k])); render(); setStatus('Connected to Klipper.'); }
+    if (s) { Object.keys(state).forEach(k => state[k] = Number(s[k])); customDirty = ![1,2,3].some(matchesPreset); render(); setStatus('Connected to Klipper.'); }
   } catch (e) { setStatus('Error querying Moonraker: ' + e.message); }
 }
 async function runGcode(cmd, okMsg) {
@@ -108,12 +117,12 @@ const PRESETS = {
   3: { period:3.2, width:6.0, gamma:2.0, min_b:0.02, max_b:1.00 }
 };
 async function selectPreset(m, macro) {
-  activeProfile = null; Object.assign(state, PRESETS[m], { mode: m });
+  customDirty = false; activeProfile = null; Object.assign(state, PRESETS[m], { mode: m });
   render();
   const cmd = m === 1 ? "TUNE_LED_PULSE PERIOD=4.2 WIDTH=2.8 GAMMA=2.2 MIN=0.02 MAX=1.00\n" + macro : macro;
   await runGcode(cmd, "Switched to " + macro + " & saved.");
 }
-async function applyTuning() { activeProfile = null; state.mode = 1; render(); await runGcode(`TUNE_LED_PULSE PERIOD=${$('period').value} WIDTH=${$('width').value} GAMMA=${$('gamma').value} MIN=${$('min_b').value} MAX=${$('max_b').value}\nSTART_LED_PULSE`, 'Custom tuning applied & saved.'); }
+async function applyTuning() { readSliders(); customDirty = true; activeProfile = null; state.mode = 1; render(); await runGcode(`TUNE_LED_PULSE PERIOD=${state.period} WIDTH=${state.width} GAMMA=${state.gamma} MIN=${state.min_b} MAX=${state.max_b}\nSTART_LED_PULSE`, 'Custom tuning applied for preview (save below to keep as a profile).'); }
 let profiles = {}; let activeProfile = null;
 async function loadProfiles() {
   try {
@@ -143,13 +152,13 @@ function renderProfiles() {
 }
 async function saveProfile() {
   const n = $("profName").value.trim(); if (!n) return setStatus("Enter a profile name first.");
-  profiles[n] = { period:+$("period").value, width:+$("width").value, gamma:+$("gamma").value, min_b:+$("min_b").value, max_b:+$("max_b").value };
-  $("profName").value = ""; activeProfile = n; render(); await persistProfiles();
-  setStatus("Saved profile: " + n);
+  readSliders(); profiles[n] = { period:state.period, width:state.width, gamma:state.gamma, min_b:state.min_b, max_b:state.max_b };
+  $("profName").value = ""; customDirty = false; activeProfile = n; state.mode = 1; render(); await persistProfiles();
+  await runGcode(`TUNE_LED_PULSE PERIOD=${state.period} WIDTH=${state.width} GAMMA=${state.gamma} MIN=${state.min_b} MAX=${state.max_b}\nSTART_LED_PULSE`, "Saved & applied profile: " + n);
 }
 async function applyProfile(n) {
   const p = profiles[n]; if (!p) return;
-  activeProfile = n; Object.assign(state, p, { mode:1 }); render();
+  customDirty = false; activeProfile = n; Object.assign(state, p, { mode:1 }); render();
   await runGcode(`TUNE_LED_PULSE PERIOD=${p.period} WIDTH=${p.width} GAMMA=${p.gamma} MIN=${p.min_b} MAX=${p.max_b}\nSTART_LED_PULSE`, "Loaded profile: " + n);
 }
 async function deleteProfile(n) {

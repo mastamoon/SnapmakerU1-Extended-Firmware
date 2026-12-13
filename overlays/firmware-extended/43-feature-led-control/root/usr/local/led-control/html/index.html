@@ -34,10 +34,7 @@
     </div>
     <div class="row">
       <div><div class="title">Live Test</div><div class="sub">Preview current pulse on the printer</div></div>
-      <div style="display:flex;gap:8px;">
-        <button class="btn ok" onclick="runGcode('START_LED_PULSE','Test pulse started')">Test On</button>
-        <button class="btn off" onclick="runGcode('STOP_LED_PULSE','LED stopped')">Test Off</button>
-      </div>
+      <button id="testToggleBtn" class="btn ok" style="min-width:96px;" onclick="toggleLiveTest()">Test</button>
     </div>
   </div>
   <div class="card">
@@ -90,7 +87,7 @@
 </div>
 <script>
 const SLIDERS = ['period','width','gamma','min_b','max_b'];
-let state = { enabled:1, mode:1, period:4.2, width:2.8, gamma:2.2, min_b:0.02, max_b:1.0 };
+let state = { enabled:1, active:0, mode:1, period:4.2, width:2.8, gamma:2.2, min_b:0.02, max_b:1.0 };
 let customDirty = false;
 const $ = id => document.getElementById(id);
 const setStatus = m => $('status').textContent = m;
@@ -108,6 +105,7 @@ function onSliderInput() {
 function render() {
   $('modToggle').textContent = state.enabled ? 'Mod: ON' : 'Mod: OFF';
   $('modToggle').className = 'btn ' + (state.enabled ? 'ok' : 'off');
+  const tb=$('testToggleBtn'); if(tb){const r=Number(state.active)===1; tb.textContent=r?'Stop':'Test'; tb.className='btn '+(r?'off':'ok');}
   [1,2,3].forEach(m => $('p'+m).className = 'btn' + (!customDirty && !activeProfile && matchesPreset(m) ? ' active' : ''));
   if (typeof renderProfiles === 'function') renderProfiles();
   SLIDERS.forEach(k => $(k).value = state[k]);
@@ -121,7 +119,9 @@ async function loadState() {
     if (s) { Object.keys(state).forEach(k => state[k] = Number(s[k])); customDirty = ![1,2,3].some(matchesPreset); render(); setStatus('Connected to Klipper.'); }
   } catch (e) { setStatus('Error querying Moonraker: ' + e.message); }
 }
+async function toggleLiveTest(){await runGcode(Number(state.active)===1?'STOP_LED_PULSE':'START_LED_PULSE',Number(state.active)===1?'LED stopped':'Test pulse started');}
 async function runGcode(cmd, okMsg) {
+  if(script.includes('STOP_LED_PULSE')){state.active=0;render();}else if(script.includes('START_LED_PULSE')&&Number(state.enabled)===1){state.active=1;render();}
   setStatus('Sending ' + cmd + '...');
   try {
     const r = await fetch('/printer/gcode/script?script=' + encodeURIComponent(cmd), { method:'POST' });

@@ -73,7 +73,7 @@
     <div class="row">
       <div><div class="title">AI / JSON Custom Patterns (Mode 4)</div><div class="sub">Generate a keyframe animation with AI or paste JSON to import</div></div>
       <div style="display:flex;gap:8px;">
-        <button class="btn" onclick="copyAiPrompt()">Copy AI Prompt</button>
+        <button id="copyAiBtn" class="btn" onclick="copyAiPrompt()">Copy AI Prompt</button>
         <button class="btn" onclick="exportPattern()">Export JSON</button>
       </div>
     </div>
@@ -200,6 +200,23 @@ Rules:
 - If a sequence (like Morse code) would exceed 30.0s, compress unit timing so total period stays <= 30.0s.
 Design an animation for: [DESCRIBE YOUR EFFECT HERE, e.g. double heartbeat, campfire flicker, police strobe + slow fade]`;
 
+let copyBtnTimer = null;
+function flashCopyBtn(label = "Copied!") {
+  const btn = $("copyAiBtn");
+  if (!btn) return;
+  btn.textContent = label;
+  btn.style.background = "#238636";
+  btn.style.borderColor = "#2ea043";
+  btn.style.color = "#ffffff";
+  clearTimeout(copyBtnTimer);
+  copyBtnTimer = setTimeout(() => {
+    btn.textContent = "Copy AI Prompt";
+    btn.style.background = "";
+    btn.style.borderColor = "";
+    btn.style.color = "";
+  }, 2000);
+}
+
 function copyAiPrompt() {
   const ta = document.createElement("textarea");
   ta.value = AI_PROMPT;
@@ -211,15 +228,17 @@ function copyAiPrompt() {
   try { ok = document.execCommand("copy"); } catch (e) {}
   document.body.removeChild(ta);
   if (ok) {
+    flashCopyBtn("Copied!");
     setStatus("Copied AI prompt to clipboard — paste into ChatGPT/Gemini/Claude!");
   } else if (navigator.clipboard && navigator.clipboard.writeText) {
     navigator.clipboard.writeText(AI_PROMPT).then(
-      () => setStatus("Copied AI prompt to clipboard — paste into ChatGPT/Gemini/Claude!"),
-      () => { $("patJson").value = AI_PROMPT; $("patJson").select(); setStatus("AI prompt placed in box above — press Cmd+C / Ctrl+C."); }
+      () => { flashCopyBtn("Copied!"); setStatus("Copied AI prompt to clipboard — paste into ChatGPT/Gemini/Claude!"); },
+      () => { $("patJson").value = AI_PROMPT; $("patJson").select(); flashCopyBtn("Prompt in Box"); setStatus("AI prompt placed in box above — press Cmd+C / Ctrl+C."); }
     );
   } else {
     $("patJson").value = AI_PROMPT;
     $("patJson").select();
+    flashCopyBtn("Prompt in Box");
     setStatus("AI prompt placed in box above — press Cmd+C / Ctrl+C.");
   }
 }

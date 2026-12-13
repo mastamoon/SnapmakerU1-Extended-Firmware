@@ -70,12 +70,13 @@
     <div id="profList" class="presets"></div>
   </div>
   <div class="card">
-    <div class="row">
-      <div><div class="title">AI / JSON Custom Patterns (Mode 4)</div><div class="sub">Generate a keyframe animation with AI or paste JSON to import</div></div>
-      <div style="display:flex;gap:8px;">
-        <button id="copyAiBtn" class="btn" onclick="copyAiPrompt()">Copy AI Prompt</button>
-        <button class="btn" onclick="exportPattern()">Export JSON</button>
-      </div>
+    <div>
+      <div class="title">AI / JSON Custom Patterns (Mode 4)</div>
+      <div class="sub">Generate a keyframe animation with AI or paste JSON to import</div>
+    </div>
+    <div style="display:flex;gap:8px;flex-wrap:wrap;">
+      <button id="copyAiBtn" class="btn" style="min-width:136px;text-align:center;" onclick="copyAiPrompt()">Copy AI Prompt</button>
+      <button class="btn" onclick="exportPattern()">Export JSON</button>
     </div>
     <canvas id="patPreview" width="620" height="76" style="width:100%;height:76px;background:#121417;border:1px solid #2b313a;border-radius:8px;"></canvas>
     <textarea id="patJson" rows="5" oninput="drawPreview(true)" placeholder='{"name":"Triple Blink","period":3.0,"smooth":true,"keyframes":[[0.0,0.0],[0.15,1.0],[0.3,0.0],[0.45,1.0],[0.6,0.0],[0.75,1.0],[0.9,0.0],[3.0,0.0]]}' style="width:100%;background:#121417;border:1px solid #2b313a;color:#e6edf3;padding:10px;border-radius:8px;font-family:ui-monospace,monospace;font-size:.82rem;resize:vertical;"></textarea>

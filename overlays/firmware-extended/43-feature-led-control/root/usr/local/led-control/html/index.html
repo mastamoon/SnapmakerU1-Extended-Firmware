@@ -15,6 +15,7 @@
   .card { background:var(--card); border:1px solid var(--b); border-radius:10px; padding:16px; display:grid; gap:14px; }
   .title { font-weight:600; } .sub { color:var(--m); font-size:.85rem; }
   .btn { border:1px solid var(--b); background:#262c36; color:var(--t); padding:9px 14px; border-radius:8px; cursor:pointer; font-weight:600; }
+  .btn:disabled { opacity:.55; cursor:default; }
   .btn.active { background:var(--a); border-color:var(--a); color:#fff; }
   .btn.ok { background:var(--ok); border-color:var(--ok); color:#fff; }
   .btn.off { background:var(--off); border-color:var(--off); color:#fff; }
@@ -22,6 +23,9 @@
   .sr { display:grid; grid-template-columns:130px 1fr 52px; align-items:center; gap:10px; font-size:.9rem; }
   input[type=range] { width:100%; accent-color:var(--a); }
   .val { text-align:right; color:var(--m); } #status { font-size:.82rem; color:var(--m); min-height:1.1em; }
+  .divider { border-top:1px solid var(--b); padding-top:14px; display:grid; gap:12px; }
+  .pill { display:inline-block; padding:2px 8px; border-radius:999px; font-size:.78rem; font-weight:600; background:#262c36; border:1px solid var(--b); }
+  .pill.saved { border-color:var(--ok); color:#7ee787; }
 </style>
 </head>
 <body>
@@ -32,22 +36,30 @@
       <div><div class="title">Print-Complete LED Mod</div><div class="sub">Auto-pulse chamber LED on print finish</div></div>
       <button id="modToggle" class="btn" onclick="toggleMod()">Loading...</button>
     </div>
-    <div class="row">
-      <div><div class="title">Stop Pulse</div><div class="sub">Turn off active chamber LED animation</div></div>
-      <button class="btn off" style="min-width:96px;" onclick="runGcode('STOP_LED_PULSE','LED stopped')">Stop</button>
+    <div class="divider">
+      <div class="row">
+        <div style="display:grid;gap:6px;">
+          <div class="sub">Print-End Default: <span id="defaultLabel" class="pill saved">Loading...</span></div>
+          <div class="sub">Previewing Now: <span id="previewLabel" class="pill">—</span></div>
+        </div>
+        <div style="display:flex;gap:8px;flex-wrap:wrap;">
+          <button id="setDefaultBtn" class="btn active" onclick="setAsDefault()">Set as Default</button>
+          <button class="btn off" style="min-width:84px;" onclick="stopPreview()">Stop</button>
+        </div>
+      </div>
     </div>
   </div>
   <div class="card">
-    <div class="row"><div><div class="title">Factory Presets</div><div class="sub">Built-in defaults (read-only)</div></div></div>
+    <div class="row"><div><div class="title">Factory Presets</div><div class="sub">Click any preset to preview live on the printer</div></div></div>
     <div class="presets">
-      <button id="p1" class="btn" onclick="selectPreset(1,'PULSE_FAST_BELL')">Fast Bell (4.2s)</button>
-      <button id="p2" class="btn" onclick="selectPreset(2,'PULSE_SLOW_BELL')">Slow Bell (6.2s)</button>
-      <button id="p3" class="btn" onclick="selectPreset(3,'PULSE_HEARTBEAT')">Heartbeat (3.2s)</button>
+      <button id="p1" class="btn" onclick="previewPreset(1,'PULSE_FAST_BELL')">Fast Bell (4.2s)</button>
+      <button id="p2" class="btn" onclick="previewPreset(2,'PULSE_SLOW_BELL')">Slow Bell (6.2s)</button>
+      <button id="p3" class="btn" onclick="previewPreset(3,'PULSE_HEARTBEAT')">Heartbeat (3.2s)</button>
     </div>
   </div>
   <div class="card">
     <div class="row">
-      <div><div class="title">Custom Bell Tuning (Mode 1)</div><div class="sub">Adjust sliders and click Apply to preview, or save as a profile below</div></div>
+      <div><div class="title">Custom Bell Tuning (Mode 1)</div><div class="sub">Adjust sliders and click Apply to preview live</div></div>
       <button class="btn active" onclick="applyTuning()">Apply</button>
     </div>
     <div class="sr"><label>Period (s)</label><input id="period" type="range" min="1.0" max="10.0" step="0.1" oninput="onSliderInput()"><span class="val" id="period_v"></span></div>
@@ -55,21 +67,21 @@
     <div class="sr"><label>Gamma</label><input id="gamma" type="range" min="1.0" max="4.0" step="0.1" oninput="onSliderInput()"><span class="val" id="gamma_v"></span></div>
     <div class="sr"><label>Min Brightness</label><input id="min_b" type="range" min="0.00" max="0.50" step="0.01" oninput="onSliderInput()"><span class="val" id="min_b_v"></span></div>
     <div class="sr"><label>Max Brightness</label><input id="max_b" type="range" min="0.20" max="1.00" step="0.01" oninput="onSliderInput()"><span class="val" id="max_b_v"></span></div>
-  </div>
-  <div class="card">
-    <div class="row">
-      <div><div class="title">Custom Profiles</div><div class="sub">Save current slider settings as a named profile</div></div>
-      <div style="display:flex;gap:8px;">
-        <input id="profName" placeholder="Profile name..." style="background:#121417;border:1px solid #2b313a;color:#e6edf3;padding:8px 10px;border-radius:8px;width:150px;">
-        <button class="btn active" onclick="saveProfile()">Save</button>
+    <div class="divider">
+      <div class="row">
+        <div><div class="title" style="font-size:.95rem;">Saved Bell Profiles</div><div class="sub">Save current sliders as a reusable profile</div></div>
+        <div style="display:flex;gap:8px;">
+          <input id="profName" placeholder="Profile name..." style="background:#121417;border:1px solid #2b313a;color:#e6edf3;padding:8px 10px;border-radius:8px;width:150px;">
+          <button class="btn" onclick="saveProfile()">Save</button>
+        </div>
       </div>
+      <div id="profList" class="presets"></div>
     </div>
-    <div id="profList" class="presets"></div>
   </div>
   <div class="card">
     <div>
       <div class="title">AI / JSON Custom Patterns (Mode 4)</div>
-      <div class="sub">Generate a keyframe animation with AI or paste JSON to import</div>
+      <div class="sub">Generate a keyframe animation with AI or paste JSON to preview</div>
     </div>
     <div style="display:flex;gap:8px;flex-wrap:wrap;">
       <button id="copyAiBtn" class="btn" style="min-width:136px;text-align:center;" onclick="copyAiPrompt()">Copy AI Prompt</button>
@@ -79,7 +91,7 @@
     <textarea id="patJson" rows="5" oninput="drawPreview(true)" placeholder='{"name":"Triple Blink","period":3.0,"smooth":true,"keyframes":[[0.0,0.0],[0.15,1.0],[0.3,0.0],[0.45,1.0],[0.6,0.0],[0.75,1.0],[0.9,0.0],[3.0,0.0]]}' style="width:100%;background:#121417;border:1px solid #2b313a;color:#e6edf3;padding:10px;border-radius:8px;font-family:ui-monospace,monospace;font-size:.82rem;resize:vertical;"></textarea>
     <div class="row">
       <div class="sub">Format: <code>{"name","period","smooth","keyframes":[[sec,0..1],...]}</code></div>
-      <button class="btn active" onclick="importPattern()">Import &amp; Apply</button>
+      <button class="btn active" onclick="importPattern()">Import &amp; Preview</button>
     </div>
     <div id="patList" class="presets"></div>
   </div>
@@ -87,107 +99,163 @@
 </div>
 <script>
 const SLIDERS = ['period','width','gamma','min_b','max_b'];
+const PRESETS = {
+  1: { name:'Fast Bell (4.2s)', macro:'PULSE_FAST_BELL', period:4.2, width:2.8, gamma:2.2, min_b:0.02, max_b:1.00 },
+  2: { name:'Slow Bell (6.2s)', macro:'PULSE_SLOW_BELL', period:6.2, width:2.0, gamma:2.2, min_b:0.02, max_b:1.00 },
+  3: { name:'Heartbeat (3.2s)', macro:'PULSE_HEARTBEAT', period:3.2, width:6.0, gamma:2.0, min_b:0.02, max_b:1.00 }
+};
 let state = { enabled:1, active:0, mode:1, period:4.2, width:2.8, gamma:2.2, min_b:0.02, max_b:1.0 };
-let customDirty = false;
+let profiles = {}, patterns = {};
+let previewCfg = null, defaultCfg = null;
 const $ = id => document.getElementById(id);
 const setStatus = m => $('status').textContent = m;
-const matchesPreset = m => state.mode === m && SLIDERS.every(k => Math.abs(state[k] - PRESETS[m][k]) < 0.005);
 const readSliders = () => SLIDERS.forEach(k => state[k] = Number($(k).value));
+const cfgKey = c => !c ? '' : JSON.stringify(c);
+const isSameCfg = (a, b) => cfgKey(a) === cfgKey(b);
+
 function syncVals() {
   SLIDERS.forEach(k => $(k+'_v').textContent = Number($(k).value).toFixed(k.includes('_b')?2:1));
 }
+function cfgToGcode(c, startPulse) {
+  let g = '';
+  if (c.kind === 'preset') {
+    g = c.mode === 1 ? 'TUNE_LED_PULSE PERIOD=4.2 WIDTH=2.8 GAMMA=2.2 MIN=0.02 MAX=1.00\n' + c.macro : c.macro;
+  } else if (c.kind === 'bell' || c.kind === 'profile') {
+    g = `TUNE_LED_PULSE PERIOD=${c.period} WIDTH=${c.width} GAMMA=${c.gamma} MIN=${c.min_b} MAX=${c.max_b}`;
+    if (startPulse) g += '\nSTART_LED_PULSE';
+  } else if (c.kind === 'pattern') {
+    g = `TUNE_LED_PATTERN PERIOD=${c.period} SMOOTH=${c.smooth ? 1 : 0} KEYFRAMES='${JSON.stringify(c.keyframes)}'`;
+    if (startPulse) g += '\nSTART_LED_PULSE';
+  }
+  return g;
+}
+function inferCfgFromState(s) {
+  const m = Number(s.mode);
+  if (m === 2) return { kind:'preset', mode:2, name:PRESETS[2].name, macro:PRESETS[2].macro };
+  if (m === 3) return { kind:'preset', mode:3, name:PRESETS[3].name, macro:PRESETS[3].macro };
+  if (m === 4) {
+    const kfs = JSON.stringify(s.keyframes || []);
+    const match = Object.values(patterns).find(p => Math.abs(p.period - Number(s.period)) < 0.05 && JSON.stringify(p.keyframes) === kfs);
+    if (match) return { kind:'pattern', name:match.name, period:match.period, smooth:match.smooth, keyframes:match.keyframes };
+    return { kind:'pattern', name:`Custom Pattern (${Number(s.period).toFixed(1)}s)`, period:Number(s.period), smooth:Boolean(s.smooth), keyframes:s.keyframes || [] };
+  }
+  for (const pm of [1,2,3]) {
+    if (m === pm && SLIDERS.every(k => Math.abs(Number(s[k]) - PRESETS[pm][k]) < 0.005))
+      return { kind:'preset', mode:pm, name:PRESETS[pm].name, macro:PRESETS[pm].macro };
+  }
+  const pMatch = Object.entries(profiles).find(([,v]) => SLIDERS.every(k => Math.abs(Number(s[k]) - Number(v[k])) < 0.005));
+  if (pMatch) return { kind:'profile', name:pMatch[0], ...pMatch[1] };
+  return { kind:'bell', name:`Custom Bell (${Number(s.period).toFixed(1)}s)`, period:Number(s.period), width:Number(s.width), gamma:Number(s.gamma), min_b:Number(s.min_b), max_b:Number(s.max_b) };
+}
 function onSliderInput() {
-  customDirty = true; activeProfile = null; readSliders(); syncVals();
-  [1,2,3].forEach(m => $('p'+m).className = 'btn'); renderProfiles();
-  if (typeof drawPreview === "function") drawPreview(false);
-  setStatus('Unsaved custom values — click Apply to preview or Save as a profile.');
+  readSliders(); syncVals();
+  previewCfg = { kind:'bell', name:`Custom Bell (${state.period.toFixed(1)}s)`, period:state.period, width:state.width, gamma:state.gamma, min_b:state.min_b, max_b:state.max_b };
+  render();
+  setStatus('Adjusted sliders — click Apply to preview live.');
 }
 function render() {
   $('modToggle').textContent = state.enabled ? 'Mod: ON' : 'Mod: OFF';
   $('modToggle').className = 'btn ' + (state.enabled ? 'ok' : 'off');
-  const tb=$('testToggleBtn'); if(tb){const r=Number(state.active)===1; tb.textContent=r?'Stop':'Test'; tb.className='btn '+(r?'off':'ok');}
-  [1,2,3].forEach(m => $('p'+m).className = 'btn' + (!customDirty && !activeProfile && matchesPreset(m) ? ' active' : ''));
-  if (typeof renderProfiles === 'function') renderProfiles();
+  $('defaultLabel').textContent = defaultCfg ? defaultCfg.name : 'Not set';
+  $('previewLabel').textContent = previewCfg ? previewCfg.name : '—';
+  const same = isSameCfg(previewCfg, defaultCfg);
+  const sBtn = $('setDefaultBtn');
+  sBtn.disabled = !previewCfg || same;
+  sBtn.textContent = same ? 'Default Saved ✓' : 'Set as Default';
+  sBtn.className = 'btn ' + (same ? '' : 'active');
+  [1,2,3].forEach(m => {
+    const isPrev = previewCfg && previewCfg.kind === 'preset' && previewCfg.mode === m;
+    const isDef = defaultCfg && defaultCfg.kind === 'preset' && defaultCfg.mode === m;
+    $('p'+m).className = 'btn' + (isPrev ? ' active' : '');
+    $('p'+m).textContent = (isDef ? '★ ' : '') + PRESETS[m].name;
+  });
+  renderProfiles(); renderPatterns();
   SLIDERS.forEach(k => $(k).value = state[k]);
   syncVals();
-  if (typeof drawPreview === "function") drawPreview(false);
+  drawPreview(false);
 }
-async function loadState() {
-  try {
-    const r = await fetch('/printer/objects/query?gcode_macro%20_LED_PULSE_STATE');
-    const s = (await r.json()).result.status['gcode_macro _LED_PULSE_STATE'];
-    if (s) { Object.keys(state).forEach(k => state[k] = Number(s[k])); customDirty = ![1,2,3].some(matchesPreset); render(); setStatus('Connected to Klipper.'); }
-  } catch (e) { setStatus('Error querying Moonraker: ' + e.message); }
-}
-async function toggleLiveTest(){await runGcode(Number(state.active)===1?'STOP_LED_PULSE':'START_LED_PULSE',Number(state.active)===1?'LED stopped':'Test pulse started');}
+
 async function runGcode(cmd, okMsg) {
-  if(cmd.includes('STOP_LED_PULSE')){state.active=0;render();}else if(cmd.includes('START_LED_PULSE')&&Number(state.enabled)===1){state.active=1;render();}
-  setStatus('Sending ' + cmd + '...');
+  setStatus('Sending command...');
   try {
     const r = await fetch('/printer/gcode/script?script=' + encodeURIComponent(cmd), { method:'POST' });
     if (!r.ok) throw new Error('HTTP ' + r.status);
     setStatus(okMsg || 'Done.');
   } catch (e) { setStatus('Error: ' + e.message); }
 }
-async function toggleMod() { state.enabled = state.enabled ? 0 : 1; render(); await runGcode('SET_LED_PULSE_ENABLED ENABLED=' + state.enabled, state.enabled ? 'Mod enabled & saved.' : 'Mod disabled & saved.'); }
-const PRESETS = {
-  1: { period:4.2, width:2.8, gamma:2.2, min_b:0.02, max_b:1.00 },
-  2: { period:6.2, width:2.0, gamma:2.2, min_b:0.02, max_b:1.00 },
-  3: { period:3.2, width:6.0, gamma:2.0, min_b:0.02, max_b:1.00 }
-};
-async function selectPreset(m, macro) {
-  customDirty = false; activeProfile = null; if (typeof activePattern !== "undefined") { activePattern = null; renderPatterns(); } Object.assign(state, PRESETS[m], { mode: m });
+async function toggleMod() {
+  state.enabled = state.enabled ? 0 : 1; render();
+  await runGcode('SET_LED_PULSE_ENABLED ENABLED=' + state.enabled, state.enabled ? 'Mod enabled & saved.' : 'Mod disabled & saved.');
+}
+async function previewPreset(m, macro) {
+  Object.assign(state, PRESETS[m], { mode: m });
+  previewCfg = { kind:'preset', mode:m, name:PRESETS[m].name, macro };
   render();
-  const cmd = m === 1 ? "TUNE_LED_PULSE PERIOD=4.2 WIDTH=2.8 GAMMA=2.2 MIN=0.02 MAX=1.00\n" + macro : macro;
-  await runGcode(cmd, "Switched to " + macro + " & saved.");
+  await runGcode(cfgToGcode(previewCfg, true), 'Previewing ' + PRESETS[m].name + ' — click Set as Default to keep for print end.');
 }
-async function applyTuning() { readSliders(); customDirty = true; activeProfile = null; state.mode = 1; render(); await runGcode(`TUNE_LED_PULSE PERIOD=${state.period} WIDTH=${state.width} GAMMA=${state.gamma} MIN=${state.min_b} MAX=${state.max_b}\nSTART_LED_PULSE`, 'Custom tuning applied for preview (save below to keep as a profile).'); }
-let profiles = {}; let activeProfile = null;
-async function loadProfiles() {
-  try {
-    const r = await fetch("/server/database/item?namespace=led_control&key=profiles");
-    if (r.ok) profiles = (await r.json()).result.value || {};
-  } catch (e) {}
-  renderProfiles();
+async function applyTuning() {
+  readSliders(); state.mode = 1;
+  previewCfg = { kind:'bell', name:`Custom Bell (${state.period.toFixed(1)}s)`, period:state.period, width:state.width, gamma:state.gamma, min_b:state.min_b, max_b:state.max_b };
+  render();
+  await runGcode(cfgToGcode(previewCfg, true), 'Previewing custom bell — click Set as Default to keep for print end.');
 }
-async function persistProfiles() {
-  await fetch("/server/database/item", {
-    method: "POST", headers: {"Content-Type":"application/json"},
-    body: JSON.stringify({ namespace:"led_control", key:"profiles", value:profiles })
+async function setAsDefault() {
+  if (!previewCfg) return;
+  defaultCfg = JSON.parse(JSON.stringify(previewCfg));
+  render();
+  await fetch('/server/database/item', {
+    method:'POST', headers:{'Content-Type':'application/json'},
+    body: JSON.stringify({ namespace:'led_control', key:'default_config', value:defaultCfg })
+  });
+  await runGcode(cfgToGcode(defaultCfg, false), 'Saved "' + defaultCfg.name + '" as Print-End Default!');
+}
+async function stopPreview() {
+  if (defaultCfg && !isSameCfg(previewCfg, defaultCfg)) {
+    const g = cfgToGcode(defaultCfg, false) + '\nSTOP_LED_PULSE';
+    await runGcode(g, 'LED stopped & restored Print-End Default (' + defaultCfg.name + ').');
+  } else {
+    await runGcode('STOP_LED_PULSE', 'LED stopped.');
+  }
+}
+async function persistDb(key, value) {
+  await fetch('/server/database/item', {
+    method:'POST', headers:{'Content-Type':'application/json'},
+    body: JSON.stringify({ namespace:'led_control', key, value })
   });
 }
 function renderProfiles() {
-  const el = $("profList"); el.innerHTML = "";
+  const el = $('profList'); if (!el) return; el.innerHTML = '';
   const names = Object.keys(profiles);
-  if (!names.length) { el.innerHTML = "<span class=sub>No saved profiles yet.</span>"; return; }
+  if (!names.length) { el.innerHTML = '<span class=sub>No saved bell profiles yet.</span>'; return; }
   names.forEach(n => {
-    const d = document.createElement("div"); d.style.cssText = "display:flex;gap:4px;";
-    const b = document.createElement("button"); b.className = "btn" + (activeProfile === n ? " active" : ""); b.style.flex = "1"; b.textContent = n;
+    const d = document.createElement('div'); d.style.cssText = 'display:flex;gap:4px;';
+    const isPrev = previewCfg && previewCfg.kind === 'profile' && previewCfg.name === n;
+    const isDef = defaultCfg && defaultCfg.kind === 'profile' && defaultCfg.name === n;
+    const b = document.createElement('button'); b.className = 'btn' + (isPrev ? ' active' : ''); b.style.flex = '1';
+    b.textContent = (isDef ? '★ ' : '') + n;
     b.onclick = () => applyProfile(n);
-    const x = document.createElement("button"); x.className = "btn off"; x.textContent = "×";
+    const x = document.createElement('button'); x.className = 'btn off'; x.textContent = '×';
     x.onclick = () => deleteProfile(n);
     d.append(b, x); el.append(d);
   });
 }
 async function saveProfile() {
-  const n = $("profName").value.trim(); if (!n) return setStatus("Enter a profile name first.");
+  const n = $('profName').value.trim(); if (!n) return setStatus('Enter a profile name first.');
   readSliders(); profiles[n] = { period:state.period, width:state.width, gamma:state.gamma, min_b:state.min_b, max_b:state.max_b };
-  $("profName").value = ""; customDirty = false; activeProfile = n; state.mode = 1; render(); await persistProfiles();
-  await runGcode(`TUNE_LED_PULSE PERIOD=${state.period} WIDTH=${state.width} GAMMA=${state.gamma} MIN=${state.min_b} MAX=${state.max_b}\nSTART_LED_PULSE`, "Saved & applied profile: " + n);
+  $('profName').value = ''; state.mode = 1;
+  previewCfg = { kind:'profile', name:n, ...profiles[n] };
+  render(); await persistDb('profiles', profiles);
+  await runGcode(cfgToGcode(previewCfg, true), 'Saved & previewing profile: ' + n);
 }
 async function applyProfile(n) {
   const p = profiles[n]; if (!p) return;
-  customDirty = false; activeProfile = n; if (typeof activePattern !== "undefined") { activePattern = null; renderPatterns(); } Object.assign(state, p, { mode:1 }); render();
-  await runGcode(`TUNE_LED_PULSE PERIOD=${p.period} WIDTH=${p.width} GAMMA=${p.gamma} MIN=${p.min_b} MAX=${p.max_b}\nSTART_LED_PULSE`, "Loaded profile: " + n);
+  Object.assign(state, p, { mode:1 });
+  previewCfg = { kind:'profile', name:n, ...p }; render();
+  await runGcode(cfgToGcode(previewCfg, true), 'Previewing profile: ' + n);
 }
 async function deleteProfile(n) {
-  if (activeProfile === n) activeProfile = null; delete profiles[n]; render(); await persistProfiles();
-  setStatus("Deleted profile: " + n);
+  delete profiles[n]; render(); await persistDb('profiles', profiles); setStatus('Deleted profile: ' + n);
 }
-loadState(); loadProfiles();
-
-let patterns = {};
-let activePattern = null;
 const AI_PROMPT = `Create a custom LED brightness animation JSON for my 3D printer chamber light.
 Rules:
 - Output ONLY valid single-line JSON (no markdown code fences, comments, or extra text).
@@ -329,60 +397,68 @@ function exportPattern() {
   setStatus("Exported active curve as 24-keyframe JSON above.");
 }
 
-async function loadPatterns() {
-  try {
-    const r = await fetch("/server/database/item?namespace=led_control&key=patterns");
-    if (r.ok) patterns = (await r.json()).result.value || {};
-  } catch (e) {}
-  renderPatterns(); drawPreview();
-}
 
-async function persistPatterns() {
-  await fetch("/server/database/item", {
-    method: "POST", headers: {"Content-Type":"application/json"},
-    body: JSON.stringify({ namespace:"led_control", key:"patterns", value:patterns })
-  });
-}
 
+async function persistPatterns() { await persistDb('patterns', patterns); }
 function renderPatterns() {
-  const el = $("patList"); el.innerHTML = "";
+  const el = $('patList'); if (!el) return; el.innerHTML = '';
   const names = Object.keys(patterns);
-  if (!names.length) { el.innerHTML = "<span class=sub>No imported patterns yet.</span>"; return; }
+  if (!names.length) { el.innerHTML = '<span class=sub>No imported patterns yet.</span>'; return; }
   names.forEach(n => {
-    const d = document.createElement("div"); d.style.cssText = "display:flex;gap:4px;";
-    const b = document.createElement("button"); b.className = "btn" + (activePattern === n ? " active" : ""); b.style.flex = "1"; b.textContent = n;
+    const d = document.createElement('div'); d.style.cssText = 'display:flex;gap:4px;';
+    const isPrev = previewCfg && previewCfg.kind === 'pattern' && previewCfg.name === n;
+    const isDef = defaultCfg && defaultCfg.kind === 'pattern' && defaultCfg.name === n;
+    const b = document.createElement('button'); b.className = 'btn' + (isPrev ? ' active' : ''); b.style.flex = '1';
+    b.textContent = (isDef ? '★ ' : '') + n;
     b.onclick = () => applyPattern(n);
-    const x = document.createElement("button"); x.className = "btn off"; x.textContent = "×";
+    const x = document.createElement('button'); x.className = 'btn off'; x.textContent = '×';
     x.onclick = () => deletePattern(n);
     d.append(b, x); el.append(d);
   });
 }
-
 async function importPattern() {
   let pat;
-  try { pat = parsePatternJson($("patJson").value); }
-  catch (e) { return setStatus("Invalid pattern JSON: " + e.message); }
+  try { pat = parsePatternJson($('patJson').value); }
+  catch (e) { return setStatus('Invalid pattern JSON: ' + e.message); }
   patterns[pat.name] = pat;
   await persistPatterns();
   await applyPattern(pat.name);
 }
-
 async function applyPattern(n) {
   const pat = patterns[n]; if (!pat) return;
-  activePattern = n; activeProfile = null; customDirty = true; state.mode = 4; state.period = pat.period;
-  $("patJson").value = JSON.stringify(pat);
-  render(); renderPatterns(); drawPreview();
-  const kfStr = JSON.stringify(pat.keyframes);
-  await runGcode(`TUNE_LED_PATTERN PERIOD=${pat.period} SMOOTH=${pat.smooth ? 1 : 0} KEYFRAMES='${kfStr}'\nSTART_LED_PULSE`, "Applied custom pattern: " + n);
+  state.mode = 4; state.period = pat.period;
+  previewCfg = { kind:'pattern', name:pat.name, period:pat.period, smooth:pat.smooth, keyframes:pat.keyframes };
+  $('patJson').value = JSON.stringify(pat);
+  render();
+  await runGcode(cfgToGcode(previewCfg, true), 'Previewing pattern: ' + n + ' — click Set as Default to keep for print end.');
 }
-
 async function deletePattern(n) {
-  if (activePattern === n) activePattern = null;
-  delete patterns[n]; renderPatterns(); await persistPatterns();
-  setStatus("Deleted pattern: " + n);
+  delete patterns[n]; render(); await persistPatterns(); setStatus('Deleted pattern: ' + n);
 }
-
-loadPatterns();
+async function init() {
+  try {
+    const [rP, rPat, rDef, rSt] = await Promise.all([
+      fetch('/server/database/item?namespace=led_control&key=profiles'),
+      fetch('/server/database/item?namespace=led_control&key=patterns'),
+      fetch('/server/database/item?namespace=led_control&key=default_config'),
+      fetch('/printer/objects/query?gcode_macro%20_LED_PULSE_STATE')
+    ]);
+    if (rP.ok) profiles = (await rP.json()).result.value || {};
+    if (rPat.ok) patterns = (await rPat.json()).result.value || {};
+    if (rDef.ok) defaultCfg = (await rDef.json()).result.value || null;
+    if (rSt.ok) {
+      const s = (await rSt.json()).result.status['gcode_macro _LED_PULSE_STATE'];
+      if (s) {
+        Object.keys(state).forEach(k => { if (s[k] !== undefined) state[k] = Number(s[k]); });
+        previewCfg = inferCfgFromState(s);
+        if (!defaultCfg) { defaultCfg = JSON.parse(JSON.stringify(previewCfg)); await persistDb('default_config', defaultCfg); }
+        setStatus('Connected to Klipper.');
+      }
+    }
+  } catch (e) { setStatus('Error querying Moonraker: ' + e.message); }
+  render();
+}
+init();
 </script>
 </body>
 </html>

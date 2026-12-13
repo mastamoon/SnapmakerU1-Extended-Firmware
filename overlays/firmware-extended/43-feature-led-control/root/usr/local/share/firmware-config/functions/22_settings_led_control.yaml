@@ -1,0 +1,31 @@
+settings:
+  led_control:
+    items:
+      led_control_enabled:
+        label: Enable LED Control
+        description: Enable or disable the chamber LED pulse mod and web UI link.
+        get_cmd:
+          - bash
+          - -c
+          - test -f /oem/printer_data/config/extended/led_control.enabled && echo "enabled" || echo "disabled"
+        options:
+          enabled:
+            label: Enabled
+            cmd:
+              - bash
+              - -xc
+              - |
+                mkdir -p /oem/printer_data/config/extended &&
+                touch /oem/printer_data/config/extended/led_control.enabled &&
+                /etc/init.d/S59led-control start &&
+                curl -sf -X POST "http://127.0.0.1:7125/printer/gcode/script?script=SET_LED_PULSE_ENABLED%20ENABLED%3D1" >/dev/null || true
+          disabled:
+            label: Disabled
+            cmd:
+              - bash
+              - -xc
+              - |
+                rm -f /oem/printer_data/config/extended/led_control.enabled &&
+                /etc/init.d/S59led-control stop &&
+                curl -sf -X POST "http://127.0.0.1:7125/printer/gcode/script?script=SET_LED_PULSE_ENABLED%20ENABLED%3D0" >/dev/null || true
+        default: enabled

@@ -197,10 +197,27 @@ Rules:
 Design an animation for: [DESCRIBE YOUR EFFECT HERE, e.g. double heartbeat, campfire flicker, police strobe + slow fade]`;
 
 function copyAiPrompt() {
-  navigator.clipboard.writeText(AI_PROMPT).then(
-    () => setStatus("Copied AI prompt to clipboard — paste into ChatGPT/Gemini/Claude!"),
-    () => { $("patJson").value = AI_PROMPT; setStatus("AI prompt placed in box above — copy and paste into your AI."); }
-  );
+  const ta = document.createElement("textarea");
+  ta.value = AI_PROMPT;
+  ta.style.cssText = "position:fixed;left:-9999px;top:0;";
+  document.body.appendChild(ta);
+  ta.focus();
+  ta.select();
+  let ok = false;
+  try { ok = document.execCommand("copy"); } catch (e) {}
+  document.body.removeChild(ta);
+  if (ok) {
+    setStatus("Copied AI prompt to clipboard — paste into ChatGPT/Gemini/Claude!");
+  } else if (navigator.clipboard && navigator.clipboard.writeText) {
+    navigator.clipboard.writeText(AI_PROMPT).then(
+      () => setStatus("Copied AI prompt to clipboard — paste into ChatGPT/Gemini/Claude!"),
+      () => { $("patJson").value = AI_PROMPT; $("patJson").select(); setStatus("AI prompt placed in box above — press Cmd+C / Ctrl+C."); }
+    );
+  } else {
+    $("patJson").value = AI_PROMPT;
+    $("patJson").select();
+    setStatus("AI prompt placed in box above — press Cmd+C / Ctrl+C.");
+  }
 }
 
 function parsePatternJson(raw) {

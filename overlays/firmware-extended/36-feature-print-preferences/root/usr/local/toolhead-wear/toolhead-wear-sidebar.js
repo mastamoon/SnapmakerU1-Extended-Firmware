@@ -773,7 +773,7 @@
           </a>
         </div>
         <div class="thw-actions">
-          <div class="thw-modes" role="group" aria-label="Wear Score Mode">
+          <div class="thw-modes" role="group" aria-label="Usage Score Mode">
             <button type="button" data-mode="filament">Filament</button>
             <button type="button" data-mode="swaps">Swaps</button>
             <button type="button" data-mode="hybrid">Hybrid</button>
@@ -782,7 +782,7 @@
         </div>
       </div>
       <div class="thw-body">
-        <div class="thw-pick">💡 Loading toolhead wear...</div>
+        <div class="thw-pick">💡 Loading toolhead usage...</div>
         <div class="thw-rows"></div>
       </div>
     `;

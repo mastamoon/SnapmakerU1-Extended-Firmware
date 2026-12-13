@@ -69,6 +69,22 @@
     </div>
     <div id="profList" class="presets"></div>
   </div>
+  <div class="card">
+    <div class="row">
+      <div><div class="title">AI / JSON Custom Patterns (Mode 4)</div><div class="sub">Generate a keyframe animation with AI or paste JSON to import</div></div>
+      <div style="display:flex;gap:8px;">
+        <button class="btn" onclick="copyAiPrompt()">Copy AI Prompt</button>
+        <button class="btn" onclick="exportPattern()">Export JSON</button>
+      </div>
+    </div>
+    <canvas id="patPreview" width="620" height="76" style="width:100%;height:76px;background:#121417;border:1px solid #2b313a;border-radius:8px;"></canvas>
+    <textarea id="patJson" rows="5" oninput="drawPreview()" placeholder='{"name":"Triple Blink","period":3.0,"smooth":true,"keyframes":[[0.0,0.0],[0.15,1.0],[0.3,0.0],[0.45,1.0],[0.6,0.0],[0.75,1.0],[0.9,0.0],[3.0,0.0]]}' style="width:100%;background:#121417;border:1px solid #2b313a;color:#e6edf3;padding:10px;border-radius:8px;font-family:ui-monospace,monospace;font-size:.82rem;resize:vertical;"></textarea>
+    <div class="row">
+      <div class="sub">Format: <code>{"name","period","smooth","keyframes":[[sec,0..1],...]}</code></div>
+      <button class="btn active" onclick="importPattern()">Import &amp; Apply</button>
+    </div>
+    <div id="patList" class="presets"></div>
+  </div>
   <div id="status">Connecting to Moonraker...</div>
 </div>
 <script>
@@ -166,6 +182,133 @@ async function deleteProfile(n) {
   setStatus("Deleted profile: " + n);
 }
 loadState(); loadProfiles();
+
+let patterns = {};
+let activePattern = null;
+const AI_PROMPT = `Create a custom LED brightness animation JSON for my 3D printer chamber light.
+Rules:
+- Output ONLY valid JSON (no markdown code fences or extra text).
+- Schema: {"name":"Short Name","period":4.0,"smooth":true,"keyframes":[[time_sec,brightness],...]}
+- "period" is total loop duration in seconds (0.5 to 30.0).
+- "smooth" is true for smooth ease transitions or false for sharp blinks/steps.
+- "keyframes" is an array of 2 to 32 [time_sec, brightness] pairs sorted by time_sec starting at 0.0 and ending at period, where brightness is 0.0 (off) to 1.0 (full).
+Design an animation for: [DESCRIBE YOUR EFFECT HERE, e.g. double heartbeat, campfire flicker, police strobe + slow fade]`;
+
+function copyAiPrompt() {
+  navigator.clipboard.writeText(AI_PROMPT).then(
+    () => setStatus("Copied AI prompt to clipboard — paste into ChatGPT/Gemini/Claude!"),
+    () => { $("patJson").value = AI_PROMPT; setStatus("AI prompt placed in box above — copy and paste into your AI."); }
+  );
+}
+
+function parsePatternJson(raw) {
+  const obj = JSON.parse(raw);
+  const period = Number(obj.period);
+  if (!(period >= 0.5 && period <= 30)) throw new Error("period must be 0.5–30s");
+  if (!Array.isArray(obj.keyframes) || obj.keyframes.length < 2 || obj.keyframes.length > 32)
+    throw new Error("keyframes must have 2–32 [time, brightness] pairs");
+  const kf = obj.keyframes.map(pt => {
+    if (!Array.isArray(pt) || pt.length < 2) throw new Error("Each keyframe must be [time, brightness]");
+    const t = Math.max(0, Math.min(period, +Number(pt[0]).toFixed(3)));
+    const b = Math.max(0, Math.min(1, +Number(pt[1]).toFixed(4)));
+    return [t, b];
+  }).sort((a, b) => a[0] - b[0]);
+  if (kf[0][0] > 0) kf.unshift([0, kf[0][1]]);
+  if (kf[kf.length - 1][0] < period) kf.push([period, kf[kf.length - 1][1]]);
+  return { name: String(obj.name || "Custom Pattern").trim().slice(0, 32), period, smooth: obj.smooth !== false, keyframes: kf };
+}
+
+function evalPattern(pat, t) {
+  const pos = t % pat.period, kf = pat.keyframes;
+  for (let i = 0; i < kf.length - 1; i++) {
+    const [t0, b0] = kf[i], [t1, b1] = kf[i + 1];
+    if (pos >= t0 && pos <= t1) {
+      if (!pat.smooth || t1 <= t0) return b0;
+      const u = (pos - t0) / (t1 - t0);
+      return b0 + (b1 - b0) * (u * u * (3 - 2 * u));
+    }
+  }
+  return kf[kf.length - 1][1];
+}
+
+function drawPreview() {
+  const c = $("patPreview"), ctx = c.getContext("2d");
+  ctx.clearRect(0, 0, c.width, c.height);
+  let pat;
+  try { pat = parsePatternJson($("patJson").value || $("patJson").placeholder); } catch (e) { return; }
+  ctx.strokeStyle = "#2f81f7"; ctx.lineWidth = 2.5; ctx.beginPath();
+  for (let x = 0; x <= c.width; x++) {
+    const b = evalPattern(pat, (x / c.width) * pat.period);
+    const y = c.height - 8 - b * (c.height - 16);
+    x === 0 ? ctx.moveTo(x, y) : ctx.lineTo(x, y);
+  }
+  ctx.stroke();
+}
+
+function exportPattern() {
+  const p = activePattern && patterns[activePattern] ? patterns[activePattern] : {
+    name: "Bell Export", period: state.period, smooth: true,
+    keyframes: [[0, state.min_b], [+(state.period * 0.46).toFixed(2), state.max_b], [state.period, state.min_b]]
+  };
+  $("patJson").value = JSON.stringify(p);
+  drawPreview();
+  setStatus("Exported current curve JSON to box above.");
+}
+
+async function loadPatterns() {
+  try {
+    const r = await fetch("/server/database/item?namespace=led_control&key=patterns");
+    if (r.ok) patterns = (await r.json()).result.value || {};
+  } catch (e) {}
+  renderPatterns(); drawPreview();
+}
+
+async function persistPatterns() {
+  await fetch("/server/database/item", {
+    method: "POST", headers: {"Content-Type":"application/json"},
+    body: JSON.stringify({ namespace:"led_control", key:"patterns", value:patterns })
+  });
+}
+
+function renderPatterns() {
+  const el = $("patList"); el.innerHTML = "";
+  const names = Object.keys(patterns);
+  if (!names.length) { el.innerHTML = "<span class=sub>No imported patterns yet.</span>"; return; }
+  names.forEach(n => {
+    const d = document.createElement("div"); d.style.cssText = "display:flex;gap:4px;";
+    const b = document.createElement("button"); b.className = "btn" + (activePattern === n ? " active" : ""); b.style.flex = "1"; b.textContent = n;
+    b.onclick = () => applyPattern(n);
+    const x = document.createElement("button"); x.className = "btn off"; x.textContent = "×";
+    x.onclick = () => deletePattern(n);
+    d.append(b, x); el.append(d);
+  });
+}
+
+async function importPattern() {
+  let pat;
+  try { pat = parsePatternJson($("patJson").value); }
+  catch (e) { return setStatus("Invalid pattern JSON: " + e.message); }
+  patterns[pat.name] = pat;
+  await persistPatterns();
+  await applyPattern(pat.name);
+}
+
+async function applyPattern(n) {
+  const pat = patterns[n]; if (!pat) return;
+  activePattern = n; activeProfile = null; customDirty = true; state.mode = 4; state.period = pat.period;
+  $("patJson").value = JSON.stringify(pat);
+  render(); renderPatterns(); drawPreview();
+  const kfStr = JSON.stringify(pat.keyframes);
+  await runGcode(`TUNE_LED_PATTERN PERIOD=${pat.period} SMOOTH=${pat.smooth ? 1 : 0} KEYFRAMES='${kfStr}'\nSTART_LED_PULSE`, "Applied custom pattern: " + n);
+}
+
+async function deletePattern(n) {
+  if (activePattern === n) activePattern = null;
+  delete patterns[n]; renderPatterns(); await persistPatterns();
+  setStatus("Deleted pattern: " + n);
+}
+
+loadPatterns();
 </script>
 </body>
 </html>

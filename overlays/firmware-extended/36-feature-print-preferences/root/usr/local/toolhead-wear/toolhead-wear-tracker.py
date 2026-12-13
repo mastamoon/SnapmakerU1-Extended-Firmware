@@ -2,28 +2,43 @@
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qs, urlparse
 import json, os, re, signal, subprocess, sys, threading, time, urllib.request
-
-MOONRAKER = "http://127.0.0.1:7125"
-PDIR = "/oem/printer_data/config/persistent"
-PRINTER_CFG = "/oem/printer_data/config/printer.cfg"
-FLAG_FILE = "/oem/printer_data/config/extended/toolhead_wear_balance.enabled"
-SIDEBAR_FILE = "/oem/printer_data/config/extended/toolhead_wear_sidebar.enabled"
-CARD_FILE = "/oem/printer_data/config/extended/toolhead_wear_card.enabled"
-SIDEBAR_CONF_SRC = "/usr/local/toolhead-wear/nginx-sidebar.conf"
-SIDEBAR_CONF_DST = "/etc/nginx/fluidd.d/toolhead-wear-sidebar.conf"
-
-WEB_UI_INDEXES = ("/home/lava/mainsail/index.html", "/home/lava/fluidd/index.html")
-SIDEBAR_SCRIPT_TAG = "<script defer src=\"/toolhead-wear-sidebar.js\"></script>"
-
-BY_ID_DIR = "/dev/serial/by-id"
-DEFAULT_SLOT_PATHS = {
-    "extruder": "/dev/serial/by-path/platform-xhci-hcd.0.auto-usb-0:1.3:1.0",
-    "extruder1": "/dev/serial/by-path/platform-xhci-hcd.0.auto-usb-0:1.4:1.0",
-    "extruder2": "/dev/serial/by-path/platform-xhci-hcd.0.auto-usb-0:1.2:1.0",
-    "extruder3": "/dev/serial/by-path/platform-xhci-hcd.0.auto-usb-0:1.1:1.0",
-}
-MCU_TO_TOOL = {"e0": "extruder", "e1": "extruder1", "e2": "extruder2", "e3": "extruder3"}
-VALID_MODES = ("filament", "swaps", "hybrid")
+import math
+FILAMENT_DIAMETER_MM = 1.75
+FILAMENT_AREA_CM2 = math.pi * ((FILAMENT_DIAMETER_MM / 20.0) ** 2)
+DEFAULT_DENSITY_G_CM3 = 1.24
+MATERIAL_DENSITIES = {"PLA": 1.24, "PETG": 1.27, "ABS": 1.05, "ASA": 1.07, "TPU": 1.21, "PA": 1.14, "PC": 1.20}
+def normalize_material_key(raw):
+    if not raw or not isinstance(raw, str): return "UNKNOWN"
+    u = re.sub(r"[^A-Z0-9+]+", " ", raw.upper()).strip()
+    if not u: return "UNKNOWN"
+    for k in ("PETG", "ASA", "ABS", "TPU", "PC", "PLA"):
+        if k in u: return k
+    if "NYLON" in u or re.search(r"\bPA\d*\b", u): return "PA"
+    return u
+def mm_to_grams(dmm, raw=None):
+    if dmm <= 0: return 0.0
+    rho = MATERIAL_DENSITIES.get(normalize_material_key(raw), DEFAULT_DENSITY_G_CM3)
+    return (float(dmm) * 0.1) * FILAMENT_AREA_CM2 * rho
+def resolve_active_material(status_obj, active_t):
+    if not isinstance(status_obj, dict): return None
+    idx_map = {"extruder": 0, "extruder1": 1, "extruder2": 2, "extruder3": 3}
+    ptc = status_obj.get("print_task_config") or {}
+    ftypes = ptc.get("filament_type")
+    fexist = ptc.get("filament_exist")
+    idx = idx_map.get(str(active_t or "").strip())
+    if idx is not None and isinstance(ftypes, list) and idx < len(ftypes):
+        ok_exist = True if not isinstance(fexist, list) or idx >= len(fexist) else bool(fexist[idx])
+        val = ftypes[idx]
+        if ok_exist and isinstance(val, str) and val.strip() and val.strip().upper() not in ("NONE", "NULL", "UNKNOWN"):
+            return val.strip()
+    for k, v in status_obj.items():
+        if isinstance(v, dict) and active_t and active_t.lower() in str(k).lower():
+            for f in ("material", "filament_type", "filament_material", "spool_material"):
+                if isinstance(v.get(f), str) and v[f].strip(): return v[f].strip()
+    info = (status_obj.get("print_stats") or {}).get("info") or {}
+    for f in ("material", "filament_type"):
+        if isinstance(info.get(f), str) and info[f].strip(): return info[f].strip()
+    return None
 
 def _sync_ui_indexes(enabled):
     for idx_path in WEB_UI_INDEXES:
@@ -113,7 +128,7 @@ def save_json(path, data):
     os.replace(tmp, path)
 
 def blank_tool():
-    return {"filament_mm": 0.0, "filament_g": 0.0, "switch_count": 0, "error_count": 0}
+    return {"filament_mm": 0.0, "filament_g": 0.0, "switch_count": 0, "error_count": 0, "grams_by_material": {}, "last_material": None}
 
 def _clean_rec(src, include_slot=False):
     rec = blank_tool()
@@ -522,18 +537,20 @@ def main():
                 if bind_hardware(STATE, hw_map):
                     dirty = True
         try:
-            s = (get_json(f"{MOONRAKER}/printer/objects/query?print_stats&{'&'.join(TOOLS)}").get("result") or {}).get("status") or {}
-            printing = (s.get("print_stats") or {}).get("state") == "printing"
+            s = (get_json(f"{MOONRAKER}/printer/objects/query?print_task_config&print_stats&toolhead").get("result") or {}).get("status") or {}
+            ps = s.get("print_stats") or {}
+            printing = ps.get("state") == "printing"
+            active_t = (s.get("toolhead") or {}).get("extruder")
+            raw_used = ps.get("filament_used")
             with LOCK:
-                for t in TOOLS:
-                    es, e = s.get(t) or {}, STATE["tools"][t]
-                    if es.get("position") is not None:
-                        pos, prev = float(es["position"]), last_e.get(t)
-                        last_e[t] = pos
-                        if printing and prev is not None and 0.0 < (pos - prev) < 500.0:
-                            dmm = pos - prev
-                            e["filament_mm"] = round(e["filament_mm"] + dmm, 3)
-                            e["filament_g"] = round(e["filament_g"] + dmm * 0.00298, 3); dirty = True
+                if raw_used is not None:
+                    used, prev = float(raw_used), last_e.get("_used")
+                    last_e["_used"] = used
+                    if printing and active_t in STATE["tools"] and prev is not None and 0.0 < (used - prev) < 500.0:
+                        e = STATE["tools"][active_t]
+                        dmm = used - prev
+                        e["filament_mm"] = round(e["filament_mm"] + dmm, 3)
+                        mk = normalize_material_key(resolve_active_material(s, active_t)); ag = mm_to_grams(dmm, mk); e["filament_g"] = round(float(e.get("filament_g") or 0.0) + ag, 3); bm = e.setdefault("grams_by_material", {}); bm[mk] = round(float(bm.get(mk) or 0.0) + ag, 3); e["last_material"] = mk; dirty = True
                 if sync_sw(STATE):
                     dirty = True
         except Exception: pass

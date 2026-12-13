@@ -78,7 +78,7 @@
       </div>
     </div>
     <canvas id="patPreview" width="620" height="76" style="width:100%;height:76px;background:#121417;border:1px solid #2b313a;border-radius:8px;"></canvas>
-    <textarea id="patJson" rows="5" oninput="drawPreview()" placeholder='{"name":"Triple Blink","period":3.0,"smooth":true,"keyframes":[[0.0,0.0],[0.15,1.0],[0.3,0.0],[0.45,1.0],[0.6,0.0],[0.75,1.0],[0.9,0.0],[3.0,0.0]]}' style="width:100%;background:#121417;border:1px solid #2b313a;color:#e6edf3;padding:10px;border-radius:8px;font-family:ui-monospace,monospace;font-size:.82rem;resize:vertical;"></textarea>
+    <textarea id="patJson" rows="5" oninput="drawPreview(true)" placeholder='{"name":"Triple Blink","period":3.0,"smooth":true,"keyframes":[[0.0,0.0],[0.15,1.0],[0.3,0.0],[0.45,1.0],[0.6,0.0],[0.75,1.0],[0.9,0.0],[3.0,0.0]]}' style="width:100%;background:#121417;border:1px solid #2b313a;color:#e6edf3;padding:10px;border-radius:8px;font-family:ui-monospace,monospace;font-size:.82rem;resize:vertical;"></textarea>
     <div class="row">
       <div class="sub">Format: <code>{"name","period","smooth","keyframes":[[sec,0..1],...]}</code></div>
       <button class="btn active" onclick="importPattern()">Import &amp; Apply</button>
@@ -101,6 +101,7 @@ function syncVals() {
 function onSliderInput() {
   customDirty = true; activeProfile = null; readSliders(); syncVals();
   [1,2,3].forEach(m => $('p'+m).className = 'btn'); renderProfiles();
+  if (typeof drawPreview === "function") drawPreview(false);
   setStatus('Unsaved custom values — click Apply to preview or Save as a profile.');
 }
 function render() {
@@ -110,6 +111,7 @@ function render() {
   if (typeof renderProfiles === 'function') renderProfiles();
   SLIDERS.forEach(k => $(k).value = state[k]);
   syncVals();
+  if (typeof drawPreview === "function") drawPreview(false);
 }
 async function loadState() {
   try {
@@ -133,7 +135,7 @@ const PRESETS = {
   3: { period:3.2, width:6.0, gamma:2.0, min_b:0.02, max_b:1.00 }
 };
 async function selectPreset(m, macro) {
-  customDirty = false; activeProfile = null; Object.assign(state, PRESETS[m], { mode: m });
+  customDirty = false; activeProfile = null; if (typeof activePattern !== "undefined") { activePattern = null; renderPatterns(); } Object.assign(state, PRESETS[m], { mode: m });
   render();
   const cmd = m === 1 ? "TUNE_LED_PULSE PERIOD=4.2 WIDTH=2.8 GAMMA=2.2 MIN=0.02 MAX=1.00\n" + macro : macro;
   await runGcode(cmd, "Switched to " + macro + " & saved.");
@@ -174,7 +176,7 @@ async function saveProfile() {
 }
 async function applyProfile(n) {
   const p = profiles[n]; if (!p) return;
-  customDirty = false; activeProfile = n; Object.assign(state, p, { mode:1 }); render();
+  customDirty = false; activeProfile = n; if (typeof activePattern !== "undefined") { activePattern = null; renderPatterns(); } Object.assign(state, p, { mode:1 }); render();
   await runGcode(`TUNE_LED_PULSE PERIOD=${p.period} WIDTH=${p.width} GAMMA=${p.gamma} MIN=${p.min_b} MAX=${p.max_b}\nSTART_LED_PULSE`, "Loaded profile: " + n);
 }
 async function deleteProfile(n) {
@@ -231,28 +233,59 @@ function evalPattern(pat, t) {
   return kf[kf.length - 1][1];
 }
 
-function drawPreview() {
-  const c = $("patPreview"), ctx = c.getContext("2d");
+function evalActiveState(u) {
+  const m = Number(state.mode);
+  if (m === 2) {
+    const d = u < 0.48 ? (0.48 - u) / 0.48 : (u - 0.48) / 0.52;
+    const s = 1 - d * d * (3 - 2 * d);
+    return 0.02 + 0.98 * Math.pow(s, 2.2);
+  }
+  if (m === 3) {
+    const b1 = Math.exp(-28 * Math.pow(u - 0.22, 2));
+    const b2 = Math.exp(-16 * Math.pow(u - 0.52, 2));
+    return 0.02 + 0.98 * Math.pow(Math.max(b1, b2), 2.0);
+  }
+  const w = Number(state.width), g = Number(state.gamma);
+  const d = u < 0.46 ? (0.46 - u) / 0.46 : (u - 0.46) / 0.54;
+  const norm = (Math.exp(-w * d * d) - Math.exp(-w)) / (1 - Math.exp(-w));
+  const s = d * d * (3 - 2 * d);
+  const soft = (1 - s) * 0.45 + Math.max(0, norm) * 0.55;
+  const shaped = Math.pow(Math.max(0, Math.min(1, soft)), g);
+  return Number(state.min_b) + (Number(state.max_b) - Number(state.min_b)) * shaped;
+}
+
+function drawPreview(fromBox = false) {
+  const c = $("patPreview"); if (!c) return;
+  const ctx = c.getContext("2d");
   ctx.clearRect(0, 0, c.width, c.height);
-  let pat;
-  try { pat = parsePatternJson($("patJson").value || $("patJson").placeholder); } catch (e) { return; }
+  let usePat = null;
+  if (fromBox || state.mode === 4) {
+    try { usePat = parsePatternJson($("patJson").value || $("patJson").placeholder); } catch (e) {}
+  }
   ctx.strokeStyle = "#2f81f7"; ctx.lineWidth = 2.5; ctx.beginPath();
   for (let x = 0; x <= c.width; x++) {
-    const b = evalPattern(pat, (x / c.width) * pat.period);
-    const y = c.height - 8 - b * (c.height - 16);
+    const u = x / c.width;
+    const b = usePat ? evalPattern(usePat, u * usePat.period) : evalActiveState(u);
+    const y = c.height - 8 - Math.max(0, Math.min(1, b)) * (c.height - 16);
     x === 0 ? ctx.moveTo(x, y) : ctx.lineTo(x, y);
   }
   ctx.stroke();
 }
 
 function exportPattern() {
-  const p = activePattern && patterns[activePattern] ? patterns[activePattern] : {
-    name: "Bell Export", period: state.period, smooth: true,
-    keyframes: [[0, state.min_b], [+(state.period * 0.46).toFixed(2), state.max_b], [state.period, state.min_b]]
-  };
-  $("patJson").value = JSON.stringify(p);
-  drawPreview();
-  setStatus("Exported current curve JSON to box above.");
+  if (activePattern && patterns[activePattern]) {
+    $("patJson").value = JSON.stringify(patterns[activePattern]);
+  } else {
+    const per = Number(state.period) || 4.2, steps = 24, kf = [];
+    for (let i = 0; i <= steps; i++) {
+      const u = i / steps;
+      kf.push([+(u * per).toFixed(2), +evalActiveState(u).toFixed(3)]);
+    }
+    const label = activeProfile || (state.mode === 2 ? "Slow Bell" : state.mode === 3 ? "Heartbeat" : "Fast Bell");
+    $("patJson").value = JSON.stringify({ name: label + " Export", period: per, smooth: true, keyframes: kf });
+  }
+  drawPreview(true);
+  setStatus("Exported active curve as 24-keyframe JSON above.");
 }
 
 async function loadPatterns() {

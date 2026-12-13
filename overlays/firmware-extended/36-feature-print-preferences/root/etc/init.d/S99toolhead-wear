@@ -22,6 +22,12 @@ chmod -R a+rX /usr/local/toolhead-wear 2>/dev/null || true
 
 case "$1" in
   start)
+    if id lava >/dev/null 2>&1; then
+        chown root:lava /usr/local 2>/dev/null || true
+        chmod 775 /usr/local 2>/dev/null || true
+        [ -d /usr/local/toolhead-wear ] && chown -R lava:lava /usr/local/toolhead-wear 2>/dev/null || true
+        [ -d /usr/local/lcd-keep-awake ] && chown -R lava:lava /usr/local/lcd-keep-awake 2>/dev/null || true
+    fi
     sync_ui_hook
     if [ ! -f "$ENABLED_FLAG" ]; then
       exit 0

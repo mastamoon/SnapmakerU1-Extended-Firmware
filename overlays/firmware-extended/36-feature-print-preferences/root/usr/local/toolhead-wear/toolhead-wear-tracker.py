@@ -453,20 +453,41 @@ class Handler(BaseHTTPRequestHandler):
                 sync_ui_conf(sidebar_en=False, card_en=False)
             return self._send(200, {"enabled": os.path.exists(FLAG_FILE)})
         if self.path.startswith("/api/reset"):
-            idx = int(body.get("tool", -1))
-            if 0 <= idx < 4:
-                t = TOOLS[idx]
-                with LOCK:
+            raw_tools = body.get("tools")
+            indices = []
+            if isinstance(raw_tools, list):
+                for item in raw_tools:
+                    try:
+                        val = int(item)
+                    except (TypeError, ValueError):
+                        continue
+                    if 0 <= val < 4 and val not in indices:
+                        indices.append(val)
+            elif body.get("all") is True:
+                indices = [0, 1, 2, 3]
+            else:
+                try:
+                    val = int(body.get("tool", -1))
+                except (TypeError, ValueError):
+                    val = -1
+                if 0 <= val < 4:
+                    indices = [val]
+            if not indices:
+                return self._send(400, {"error": "no valid toolheads selected"})
+            indices.sort()
+            with LOCK:
+                for idx in indices:
+                    t = TOOLS[idx]
                     fresh = blank_tool()
                     hw = STATE.get("slot_hardware", {}).get(t)
                     if hw:
                         fresh["last_slot"] = t
                         STATE["hardware"][hw] = fresh
                     STATE["tools"][t] = fresh
-                    rebaseline_sw(STATE)
-                    STATE["updated_at"] = int(time.time())
-                    save_json(WEAR_FILE, STATE)
-                return self._send(200, {"ok": True})
+                rebaseline_sw(STATE)
+                STATE["updated_at"] = int(time.time())
+                save_json(WEAR_FILE, STATE)
+            return self._send(200, {"ok": True, "reset_tools": indices})
         if self.path.startswith("/api/restore"):
             hw_in = body.get("hardware")
             tools_in = body.get("tools")

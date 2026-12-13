@@ -107,6 +107,14 @@
   .modal-actions{display:flex;justify-content:flex-end;gap:10px;}
   .btn-danger{background:#7f1d1d;border-color:var(--r3);color:#fff;font-weight:600;}
   .btn-primary{background:#1d4ed8;border-color:#3b82f6;color:#fff;font-weight:600;}
+
+  .menu-wrap{position:relative;display:inline-flex;}
+  .menu-panel{display:none;position:absolute;right:0;top:calc(100% + 6px);min-width:190px;background:var(--card);border:1px solid var(--border);border-radius:10px;padding:6px;box-shadow:0 12px 28px rgba(0,0,0,.55);z-index:500;flex-direction:column;gap:2px;}
+  .menu-panel.open{display:flex;}
+  .menu-item{width:100%;background:transparent;border:none;border-radius:7px;padding:8px 10px;text-align:left;justify-content:flex-start;font-size:.84rem;color:var(--fg);cursor:pointer;}
+  .menu-item:hover{background:#232a36;border-color:transparent;}
+  .menu-item.danger{color:#fca5a5;}
+  .menu-item.danger:hover{background:#2d2024;}
 </style>
 </head>
 <body>
@@ -117,13 +125,19 @@
       <h1>⚖️ Toolhead Usage Monitor</h1>
     </div>
     <div class="controls">
-      <div class="mode-group" role="group" aria-label="Wear Score Mode">
+      <div class="mode-group" role="group" aria-label="Usage Score Mode">
         <button id="mode-filament" onclick="setScoreMode('filament')" title="1.00 pt per 100 m of filament">Filament</button>
         <button id="mode-swaps" onclick="setScoreMode('swaps')" title="1.00 pt per 100 toolhead swaps">Toolhead Swaps</button>
         <button id="mode-hybrid" onclick="setScoreMode('hybrid')" title="50% Filament + 50% Toolhead Swaps">Hybrid</button>
       </div>
-      <button onclick="openBackupModal()" title="Download JSON backup of all or selected toolheads">⬇ Backup</button>
-      <button onclick="document.getElementById('restoreFile').click()" title="Restore toolhead usage data from a JSON backup">⬆ Restore</button>
+      <div class="menu-wrap" id="dataMenuWrap">
+        <button id="dataMenuBtn" type="button" onclick="toggleDataMenu(event)" aria-haspopup="menu" aria-expanded="false" title="Backup, Restore, or Reset toolhead usage">☰ Backup / Restore / Reset ▾</button>
+        <div class="menu-panel" id="dataMenuPanel" role="menu">
+          <button class="menu-item" type="button" role="menuitem" onclick="closeDataMenu();openBackupModal()">⬇ Backup Usage...</button>
+          <button class="menu-item" type="button" role="menuitem" onclick="closeDataMenu();document.getElementById('restoreFile').click()">⬆ Restore Usage...</button>
+          <button class="menu-item danger" type="button" role="menuitem" onclick="closeDataMenu();openResetModal()">↺ Reset Usage...</button>
+        </div>
+      </div>
       <input type="file" id="restoreFile" accept=".json,application/json" style="display:none" onchange="handleRestoreFile(event)">
       <button id="sbBtn" onclick="toggleUiOption('sidebar')">Sidebar: ...</button>
       <button id="cardBtn" onclick="toggleUiOption('card')">Dashboard Card: ...</button>
@@ -134,7 +148,7 @@
   <div id="pickBanner" class="pick-banner">
     <div class="pick-main">
       <span class="pick-icon">💡</span>
-      <span id="pickText">Loading toolhead wear recommendations...</span>
+      <span id="pickText">Loading toolhead usage recommendations...</span>
     </div>
     <span id="pickHint" class="pick-hint"></span>
   </div>
@@ -152,7 +166,7 @@
         <input type="radio" name="backupScope" id="scopeAll" value="all" checked onchange="setBackupScope('all')">
         <span>
           <span class="choice-title">All Toolheads</span>
-          <span class="choice-desc">Exports complete wear history for all toolheads and current score mode.</span>
+          <span class="choice-desc">Exports complete usage history for all toolheads and current score mode.</span>
         </span>
       </label>
       <label id="choiceSelectCard" class="choice-card" onclick="setBackupScope('select')">
@@ -174,15 +188,27 @@
 <div id="resetModal" class="modal-backdrop" onclick="if(event.target===this)closeResetModal()">
   <div class="modal" role="dialog" aria-modal="true" aria-labelledby="modalTitle">
     <h2 id="modalTitle">⚠️ Warning: Reset Toolhead Usage?</h2>
-    <p>This will permanently zero out the wear score, filament usage, and dock swap count recorded for this physical toolhead. Only continue if you replaced the nozzle or installed a new toolhead.</p>
-    <div class="modal-meta">
-      <div class="meta-row"><span class="muted">Toolhead Slot</span><strong id="mSlot">-</strong></div>
-      <div class="meta-row"><span class="muted">Hardware ID</span><span id="mHwId" class="hw-id">-</span></div>
-      <div class="meta-row"><span class="muted">Current Wear</span><strong id="mWear">-</strong></div>
+    <p id="resetNote">Choose whether to reset all toolheads or select one or more specific toolheads. Only continue if you replaced a nozzle or installed a new toolhead.</p>
+    <div class="choice-list">
+      <label id="resetAllCard" class="choice-card selected" onclick="setResetScope('all')">
+        <input type="radio" name="resetScope" id="resetScopeAll" value="all" checked onchange="setResetScope('all')">
+        <span>
+          <span class="choice-title">All Toolheads</span>
+          <span class="choice-desc">Zero out usage score, filament usage, and swap count across all 4 toolheads.</span>
+        </span>
+      </label>
+      <label id="resetSelectCard" class="choice-card" onclick="setResetScope('select')">
+        <input type="radio" name="resetScope" id="resetScopeSelect" value="select" onchange="setResetScope('select')">
+        <span>
+          <span class="choice-title">Select Toolheads</span>
+          <span class="choice-desc">Pick one or more specific toolheads to reset.</span>
+        </span>
+      </label>
     </div>
+    <div class="modal-meta" id="resetToolList" style="display:none"></div>
     <div class="modal-actions">
       <button id="modalCancel" onclick="closeResetModal()">Cancel</button>
-      <button id="modalConfirm" class="btn-danger" onclick="confirmResetTool()">Yes, Reset Wear</button>
+      <button id="modalConfirm" class="btn-danger" onclick="confirmResetTool()">Reset All Toolheads</button>
     </div>
   </div>
 </div>
@@ -190,7 +216,23 @@
 <div id="restoreModal" class="modal-backdrop" onclick="if(event.target===this)closeRestoreModal()">
   <div class="modal info" role="dialog" aria-modal="true" aria-labelledby="restoreTitle">
     <h2 id="restoreTitle">⬆ Restore Toolhead Usage Backup</h2>
-    <p id="restoreNote">Select which toolhead record(s) from this backup to restore.</p>
+    <p id="restoreNote">Choose whether to restore all records from this backup or select specific toolheads.</p>
+    <div class="choice-list" id="restoreScopeChoices">
+      <label id="restoreAllCard" class="choice-card selected" onclick="setRestoreScope('all')">
+        <input type="radio" name="restoreScope" id="restoreScopeAll" value="all" checked onchange="setRestoreScope('all')">
+        <span>
+          <span class="choice-title">All in Backup</span>
+          <span class="choice-desc">Restore every toolhead record included in this backup file.</span>
+        </span>
+      </label>
+      <label id="restoreSelectCard" class="choice-card" onclick="setRestoreScope('select')">
+        <input type="radio" name="restoreScope" id="restoreScopeSelect" value="select" onchange="setRestoreScope('select')">
+        <span>
+          <span class="choice-title">Select Toolheads</span>
+          <span class="choice-desc">Pick one or more specific toolhead records to restore.</span>
+        </span>
+      </label>
+    </div>
     <div class="modal-meta" id="restoreMeta"></div>
     <div class="modal-actions">
       <button id="restoreCancel" onclick="closeRestoreModal()">Cancel</button>
@@ -319,8 +361,7 @@ async function loadAll(){
         ${mode!=="swaps"?`<div class="stat-row"><span class="muted">Filament</span><span>${meters} m (${grams} g)</span></div>`:""}
         ${mode!=="filament"?`<div class="stat-row"><span class="muted">Toolhead Swaps</span><span>${swaps}</span></div>`:""}
         <div class="stat-row"><span class="muted">Serial ID</span><span class="hw-id" title="${esc(hwId)}">${esc(hwId)}</span></div>
-      </div>
-      <button class="btn-reset-card" onclick="openResetModal(${i})">Reset T${i}</button>`;
+      </div>`;
     g.appendChild(c);
   });
 }
@@ -413,7 +454,7 @@ function handleRestoreFile(ev){
     try{
       const data=JSON.parse(String(reader.result||""));
       if(!data || typeof data!=="object" || (!data.hardware && !data.tools)){
-        showToast("Invalid toolhead wear backup file.",true);
+        showToast("Invalid toolhead usage backup file.",true);
         return;
       }
       pendingRestoreData=data;
@@ -552,15 +593,79 @@ async function confirmRestore(){
   }
 }
 
-function openResetModal(idx){
-  const d=latestTools[NAMES[idx]]||{};
-  pendingResetIdx=idx;
-  document.getElementById("mSlot").textContent="T"+idx;
-  document.getElementById("mHwId").textContent=String(d.hardware_id||"Unknown");
-  document.getElementById("mWear").textContent=`${Number(d.score||0).toFixed(2)} (${(Number(d.filament_mm||0)/1000).toFixed(2)} m)`;
-  const modal=document.getElementById("resetModal");
-  modal.classList.add("open");
+function toggleDataMenu(ev){
+  if(ev) ev.stopPropagation();
+  const panel=document.getElementById("dataMenuPanel");
+  const btn=document.getElementById("dataMenuBtn");
+  const open=!panel.classList.contains("open");
+  panel.classList.toggle("open",open);
+  if(btn) btn.setAttribute("aria-expanded",String(open));
+}
+
+function closeDataMenu(){
+  const panel=document.getElementById("dataMenuPanel");
+  const btn=document.getElementById("dataMenuBtn");
+  if(panel) panel.classList.remove("open");
+  if(btn) btn.setAttribute("aria-expanded","false");
+}
+
+document.addEventListener("click",ev=>{
+  const wrap=document.getElementById("dataMenuWrap");
+  if(wrap && !wrap.contains(ev.target)) closeDataMenu();
+});
+
+function setRestoreScope(scope){
+  const isAll=scope==="all";
+  const allCb=document.getElementById("restoreScopeAll");
+  const selCb=document.getElementById("restoreScopeSelect");
+  if(allCb) allCb.checked=isAll;
+  if(selCb) selCb.checked=!isAll;
+  const allCard=document.getElementById("restoreAllCard");
+  const selCard=document.getElementById("restoreSelectCard");
+  if(allCard) allCard.classList.toggle("selected",isAll);
+  if(selCard) selCard.classList.toggle("selected",!isAll);
+  document.querySelectorAll(".rs-item-cb").forEach(cb=>{cb.checked=isAll;});
+  updateRestoreState();
+}
+
+function openResetModal(){
+  const list=document.getElementById("resetToolList");
+  list.innerHTML="";
+  NAMES.forEach((n,i)=>{
+    const d=latestTools[n]||{};
+    const hwId=String(d.hardware_id||"Unknown").replace(/[^A-Za-z0-9_-]/g,"");
+    const meters=(Number(d.filament_mm||0)/1000).toFixed(2);
+    const swaps=Number(d.switch_count||0);
+    const row=document.createElement("label");
+    row.className="check-row";
+    row.innerHTML=`<span class="check-left">
+        <input type="checkbox" class="rs-tool-cb" value="${i}" onchange="updateResetBtn()">
+        <span><strong>T${i} (${esc(latestFilamentLabels[i])})</strong><br><span class="hw-id">${esc(hwId)}</span></span>
+      </span>
+      <span class="sub-note">${meters} m / ${swaps} swaps</span>`;
+    list.appendChild(row);
+  });
+  setResetScope("all");
+  document.getElementById("resetModal").classList.add("open");
   document.getElementById("modalCancel").focus();
+}
+
+function setResetScope(scope){
+  const isAll=scope==="all";
+  document.getElementById("resetScopeAll").checked=isAll;
+  document.getElementById("resetScopeSelect").checked=!isAll;
+  document.getElementById("resetAllCard").classList.toggle("selected",isAll);
+  document.getElementById("resetSelectCard").classList.toggle("selected",!isAll);
+  document.getElementById("resetToolList").style.display=isAll?"none":"block";
+  updateResetBtn();
+}
+
+function updateResetBtn(){
+  const isSelect=document.getElementById("resetScopeSelect").checked;
+  const checked=Array.from(document.querySelectorAll(".rs-tool-cb:checked"));
+  const btn=document.getElementById("modalConfirm");
+  btn.disabled=isSelect && checked.length===0;
+  btn.textContent=isSelect?`Reset Selected (${checked.length})`:`Reset All Toolheads`;
 }
 
 function closeResetModal(){
@@ -569,16 +674,22 @@ function closeResetModal(){
 }
 
 async function confirmResetTool(){
-  if(pendingResetIdx===null) return;
-  const idx=pendingResetIdx;
+  const isSelect=document.getElementById("resetScopeSelect").checked;
+  const checked=Array.from(document.querySelectorAll(".rs-tool-cb:checked")).map(el=>Number(el.value));
+  if(isSelect && checked.length===0) return;
+  const payload=isSelect?{tools:checked}:{all:true};
   const btn=document.getElementById("modalConfirm");
   btn.disabled=true;
   try{
-    await fetch("/toolhead-wear/api/reset",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({tool:idx})});
+    const res=await fetch("/toolhead-wear/api/reset",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(payload)});
+    if(!res.ok) throw new Error("Reset failed");
     closeResetModal();
     await loadAll();
+    showToast(isSelect?`Reset ${checked.map(i=>"T"+i).join(", ")}.`:"Reset all toolheads.");
+  }catch(e){
+    showToast("Failed to reset toolhead usage.",true);
   }finally{
-    btn.disabled=false;
+    updateResetBtn();
   }
 }
 
@@ -587,6 +698,7 @@ document.addEventListener("keydown",e=>{
     if(document.getElementById("backupModal").classList.contains("open")) closeBackupModal();
     if(document.getElementById("resetModal").classList.contains("open")) closeResetModal();
     if(document.getElementById("restoreModal").classList.contains("open")) closeRestoreModal();
+    closeDataMenu();
   }
 });
 

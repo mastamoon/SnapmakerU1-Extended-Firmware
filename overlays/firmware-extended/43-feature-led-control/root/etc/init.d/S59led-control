@@ -1,0 +1,36 @@
+#!/bin/sh
+
+FLAG="/oem/printer_data/config/extended/led_control.enabled"
+TAG='<script defer src="/led-control-sidebar.js"></script>'
+
+sync_script_tag() {
+  action="$1"
+  for idx in /home/lava/mainsail/index.html /home/lava/fluidd/index.html; do
+    [ -f "$idx" ] || continue
+    sed -i 's|<script defer src="/led-control-sidebar.js"></script>||g' "$idx"
+    if [ "$action" = "add" ]; then
+      sed -i "s|</body>|${TAG}</body>|" "$idx"
+    fi
+  done
+}
+
+case "$1" in
+  start)
+    if [ -d /oem/printer_data/config/extended ] && [ ! -f "$FLAG" ]; then
+      sync_script_tag remove
+      exit 0
+    fi
+    sync_script_tag add
+    ;;
+  stop)
+    sync_script_tag remove
+    ;;
+  restart)
+    "$0" stop
+    "$0" start
+    ;;
+  *)
+    echo "Usage: $0 {start|stop|restart}"
+    exit 1
+    ;;
+esac

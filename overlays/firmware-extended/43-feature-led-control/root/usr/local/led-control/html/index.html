@@ -121,7 +121,7 @@ async function loadState() {
 }
 async function toggleLiveTest(){await runGcode(Number(state.active)===1?'STOP_LED_PULSE':'START_LED_PULSE',Number(state.active)===1?'LED stopped':'Test pulse started');}
 async function runGcode(cmd, okMsg) {
-  if(script.includes('STOP_LED_PULSE')){state.active=0;render();}else if(script.includes('START_LED_PULSE')&&Number(state.enabled)===1){state.active=1;render();}
+  if(cmd.includes('STOP_LED_PULSE')){state.active=0;render();}else if(cmd.includes('START_LED_PULSE')&&Number(state.enabled)===1){state.active=1;render();}
   setStatus('Sending ' + cmd + '...');
   try {
     const r = await fetch('/printer/gcode/script?script=' + encodeURIComponent(cmd), { method:'POST' });

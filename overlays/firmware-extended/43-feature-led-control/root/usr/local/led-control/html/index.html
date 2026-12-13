@@ -189,11 +189,15 @@ let patterns = {};
 let activePattern = null;
 const AI_PROMPT = `Create a custom LED brightness animation JSON for my 3D printer chamber light.
 Rules:
-- Output ONLY valid JSON (no markdown code fences or extra text).
+- Output ONLY valid single-line JSON (no markdown code fences, comments, or extra text).
 - Schema: {"name":"Short Name","period":4.0,"smooth":true,"keyframes":[[time_sec,brightness],...]}
-- "period" is total loop duration in seconds (0.5 to 30.0).
-- "smooth" is true for smooth ease transitions or false for sharp blinks/steps.
-- "keyframes" is an array of 2 to 128 [time_sec, brightness] pairs sorted by time_sec starting at 0.0 and ending at period, where brightness is 0.0 (off) to 1.0 (full).
+- "name": 1 to 28 characters, letters/numbers/spaces only (no quotes or apostrophes).
+- "period": total loop duration in seconds (0.5 to 30.0), matching the exact timestamp of the final keyframe.
+- "smooth": true for smooth ease-in/out curves, or false for sharp blinks/steps.
+- "keyframes": 2 to 128 [time_sec, brightness] pairs where brightness is 0.0 (off) to 1.0 (full).
+- Timestamps MUST start at 0.0, end at period, and be strictly increasing (at least 0.05s apart so the 30Hz LED controller never skips a step).
+- When "smooth" is false, each [time_sec, brightness] holds that brightness until the next timestamp—do NOT repeat identical timestamps for vertical edges.
+- If a sequence (like Morse code) would exceed 30.0s, compress unit timing so total period stays <= 30.0s.
 Design an animation for: [DESCRIBE YOUR EFFECT HERE, e.g. double heartbeat, campfire flicker, police strobe + slow fade]`;
 
 function copyAiPrompt() {

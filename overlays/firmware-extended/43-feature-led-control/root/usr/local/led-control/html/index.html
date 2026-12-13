@@ -1,0 +1,162 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>LED Control — Snapmaker U1</title>
+<style>
+  :root { --bg:#121417; --card:#1c2026; --b:#2b313a; --t:#e6edf3; --m:#8b949e; --a:#2f81f7; --ok:#2ea043; --off:#da3633; }
+  * { box-sizing:border-box; font-family:system-ui,-apple-system,sans-serif; }
+  body { margin:0; background:var(--bg); color:var(--t); padding:20px; display:flex; justify-content:center; }
+  .wrap { width:100%; max-width:680px; display:grid; gap:16px; }
+  header, .row { display:flex; justify-content:space-between; align-items:center; gap:12px; flex-wrap:wrap; }
+  h1 { margin:0; font-size:1.35rem; }
+  a.back { color:var(--m); text-decoration:none; font-size:.9rem; }
+  .card { background:var(--card); border:1px solid var(--b); border-radius:10px; padding:16px; display:grid; gap:14px; }
+  .title { font-weight:600; } .sub { color:var(--m); font-size:.85rem; }
+  .btn { border:1px solid var(--b); background:#262c36; color:var(--t); padding:9px 14px; border-radius:8px; cursor:pointer; font-weight:600; }
+  .btn.active { background:var(--a); border-color:var(--a); color:#fff; }
+  .btn.ok { background:var(--ok); border-color:var(--ok); color:#fff; }
+  .btn.off { background:var(--off); border-color:var(--off); color:#fff; }
+  .presets { display:grid; grid-template-columns:repeat(auto-fit,minmax(160px,1fr)); gap:10px; }
+  .sr { display:grid; grid-template-columns:130px 1fr 52px; align-items:center; gap:10px; font-size:.9rem; }
+  input[type=range] { width:100%; accent-color:var(--a); }
+  .val { text-align:right; color:var(--m); } #status { font-size:.82rem; color:var(--m); min-height:1.1em; }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <header><h1>💡 Cavity LED Control</h1><a class="back" href="/">← Back to Web UI</a></header>
+  <div class="card">
+    <div class="row">
+      <div><div class="title">Print-Complete LED Mod</div><div class="sub">Auto-pulse chamber LED on print finish</div></div>
+      <button id="modToggle" class="btn" onclick="toggleMod()">Loading...</button>
+    </div>
+    <div class="row">
+      <div><div class="title">Live Test</div><div class="sub">Preview current pulse on the printer</div></div>
+      <div style="display:flex;gap:8px;">
+        <button class="btn ok" onclick="runGcode('START_LED_PULSE','Test pulse started')">Test On</button>
+        <button class="btn off" onclick="runGcode('STOP_LED_PULSE','LED stopped')">Test Off</button>
+      </div>
+    </div>
+  </div>
+  <div class="card">
+    <div class="title">Presets</div>
+    <div class="presets">
+      <button id="p1" class="btn" onclick="selectPreset(1,'PULSE_FAST_BELL')">Fast Bell (4.2s)</button>
+      <button id="p2" class="btn" onclick="selectPreset(2,'PULSE_SLOW_BELL')">Slow Bell (6.2s)</button>
+      <button id="p3" class="btn" onclick="selectPreset(3,'PULSE_HEARTBEAT')">Heartbeat (3.2s)</button>
+    </div>
+  </div>
+  <div class="card">
+    <div class="row">
+      <div><div class="title">Custom Bell Tuning (Mode 1)</div><div class="sub">Adjust sliders and click Apply &amp; Save</div></div>
+      <button class="btn active" onclick="applyTuning()">Apply &amp; Save</button>
+    </div>
+    <div class="sr"><label>Period (s)</label><input id="period" type="range" min="1.0" max="10.0" step="0.1" oninput="syncVals()"><span class="val" id="period_v"></span></div>
+    <div class="sr"><label>Width</label><input id="width" type="range" min="0.5" max="8.0" step="0.1" oninput="syncVals()"><span class="val" id="width_v"></span></div>
+    <div class="sr"><label>Gamma</label><input id="gamma" type="range" min="1.0" max="4.0" step="0.1" oninput="syncVals()"><span class="val" id="gamma_v"></span></div>
+    <div class="sr"><label>Min Brightness</label><input id="min_b" type="range" min="0.00" max="0.50" step="0.01" oninput="syncVals()"><span class="val" id="min_b_v"></span></div>
+    <div class="sr"><label>Max Brightness</label><input id="max_b" type="range" min="0.20" max="1.00" step="0.01" oninput="syncVals()"><span class="val" id="max_b_v"></span></div>
+  </div>
+  <div class="card">
+    <div class="row">
+      <div><div class="title">Custom Profiles</div><div class="sub">Save current slider settings as a named profile</div></div>
+      <div style="display:flex;gap:8px;">
+        <input id="profName" placeholder="Profile name..." style="background:#121417;border:1px solid #2b313a;color:#e6edf3;padding:8px 10px;border-radius:8px;width:150px;">
+        <button class="btn active" onclick="saveProfile()">Save</button>
+      </div>
+    </div>
+    <div id="profList" class="presets"></div>
+  </div>
+  <div id="status">Connecting to Moonraker...</div>
+</div>
+<script>
+let state = { enabled:1, mode:1, period:4.2, width:2.8, gamma:2.2, min_b:0.02, max_b:1.0 };
+const $ = id => document.getElementById(id);
+const setStatus = m => $('status').textContent = m;
+function syncVals() {
+  ['period','width','gamma','min_b','max_b'].forEach(k => $(k+'_v').textContent = Number($(k).value).toFixed(k.includes('_b')?2:1));
+}
+function render() {
+  $('modToggle').textContent = state.enabled ? 'Mod: ON' : 'Mod: OFF';
+  $('modToggle').className = 'btn ' + (state.enabled ? 'ok' : 'off');
+  [1,2,3].forEach(m => $('p'+m).className = 'btn' + (!activeProfile && state.mode===m ? ' active' : ''));
+  if (typeof renderProfiles === 'function') renderProfiles();
+  ['period','width','gamma','min_b','max_b'].forEach(k => $(k).value = state[k]);
+  syncVals();
+}
+async function loadState() {
+  try {
+    const r = await fetch('/printer/objects/query?gcode_macro%20_LED_PULSE_STATE');
+    const s = (await r.json()).result.status['gcode_macro _LED_PULSE_STATE'];
+    if (s) { Object.keys(state).forEach(k => state[k] = Number(s[k])); render(); setStatus('Connected to Klipper.'); }
+  } catch (e) { setStatus('Error querying Moonraker: ' + e.message); }
+}
+async function runGcode(cmd, okMsg) {
+  setStatus('Sending ' + cmd + '...');
+  try {
+    const r = await fetch('/printer/gcode/script?script=' + encodeURIComponent(cmd), { method:'POST' });
+    if (!r.ok) throw new Error('HTTP ' + r.status);
+    setStatus(okMsg || 'Done.');
+  } catch (e) { setStatus('Error: ' + e.message); }
+}
+async function toggleMod() { state.enabled = state.enabled ? 0 : 1; render(); await runGcode('SET_LED_PULSE_ENABLED ENABLED=' + state.enabled, state.enabled ? 'Mod enabled & saved.' : 'Mod disabled & saved.'); }
+const PRESETS = {
+  1: { period:4.2, width:2.8, gamma:2.2, min_b:0.02, max_b:1.00 },
+  2: { period:6.2, width:2.0, gamma:2.2, min_b:0.02, max_b:1.00 },
+  3: { period:3.2, width:6.0, gamma:2.0, min_b:0.02, max_b:1.00 }
+};
+async function selectPreset(m, macro) {
+  activeProfile = null; Object.assign(state, PRESETS[m], { mode: m });
+  render();
+  const cmd = m === 1 ? "TUNE_LED_PULSE PERIOD=4.2 WIDTH=2.8 GAMMA=2.2 MIN=0.02 MAX=1.00\n" + macro : macro;
+  await runGcode(cmd, "Switched to " + macro + " & saved.");
+}
+async function applyTuning() { activeProfile = null; state.mode = 1; render(); await runGcode(`TUNE_LED_PULSE PERIOD=${$('period').value} WIDTH=${$('width').value} GAMMA=${$('gamma').value} MIN=${$('min_b').value} MAX=${$('max_b').value}\nSTART_LED_PULSE`, 'Custom tuning applied & saved.'); }
+let profiles = {}; let activeProfile = null;
+async function loadProfiles() {
+  try {
+    const r = await fetch("/server/database/item?namespace=led_control&key=profiles");
+    if (r.ok) profiles = (await r.json()).result.value || {};
+  } catch (e) {}
+  renderProfiles();
+}
+async function persistProfiles() {
+  await fetch("/server/database/item", {
+    method: "POST", headers: {"Content-Type":"application/json"},
+    body: JSON.stringify({ namespace:"led_control", key:"profiles", value:profiles })
+  });
+}
+function renderProfiles() {
+  const el = $("profList"); el.innerHTML = "";
+  const names = Object.keys(profiles);
+  if (!names.length) { el.innerHTML = "<span class=sub>No saved profiles yet.</span>"; return; }
+  names.forEach(n => {
+    const d = document.createElement("div"); d.style.cssText = "display:flex;gap:4px;";
+    const b = document.createElement("button"); b.className = "btn" + (activeProfile === n ? " active" : ""); b.style.flex = "1"; b.textContent = n;
+    b.onclick = () => applyProfile(n);
+    const x = document.createElement("button"); x.className = "btn off"; x.textContent = "×";
+    x.onclick = () => deleteProfile(n);
+    d.append(b, x); el.append(d);
+  });
+}
+async function saveProfile() {
+  const n = $("profName").value.trim(); if (!n) return setStatus("Enter a profile name first.");
+  profiles[n] = { period:+$("period").value, width:+$("width").value, gamma:+$("gamma").value, min_b:+$("min_b").value, max_b:+$("max_b").value };
+  $("profName").value = ""; activeProfile = n; render(); await persistProfiles();
+  setStatus("Saved profile: " + n);
+}
+async function applyProfile(n) {
+  const p = profiles[n]; if (!p) return;
+  activeProfile = n; Object.assign(state, p, { mode:1 }); render();
+  await runGcode(`TUNE_LED_PULSE PERIOD=${p.period} WIDTH=${p.width} GAMMA=${p.gamma} MIN=${p.min_b} MAX=${p.max_b}\nSTART_LED_PULSE`, "Loaded profile: " + n);
+}
+async function deleteProfile(n) {
+  if (activeProfile === n) activeProfile = null; delete profiles[n]; render(); await persistProfiles();
+  setStatus("Deleted profile: " + n);
+}
+loadState(); loadProfiles();
+</script>
+</body>
+</html>

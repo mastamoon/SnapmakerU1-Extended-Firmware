@@ -1,0 +1,8 @@
+links:
+  led-control:
+    url: /led-control/
+    icon: "💡"
+    label: LED Control
+    condition:
+      setting: led_control_enabled
+      value: enabled

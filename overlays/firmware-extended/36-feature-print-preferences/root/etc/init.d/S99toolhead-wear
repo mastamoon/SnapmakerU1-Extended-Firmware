@@ -21,13 +21,14 @@ sync_ui_hook() {
 case "$1" in
   start)
     if id lava >/dev/null 2>&1; then
+      mkdir -p /oem/printer_data/config/persistent && chown -hR lava:lava /oem/printer_data/config/persistent 2>/dev/null || true
       mkdir -p /home/lava/.local/share && chown lava:lava /home/lava/.local /home/lava/.local/share 2>/dev/null || true
       if [ -d /usr/local/toolhead-wear ] && [ ! -L /usr/local/toolhead-wear ]; then
         rm -rf /home/lava/.local/share/toolhead-wear
         mv /usr/local/toolhead-wear /home/lava/.local/share/toolhead-wear
         ln -s /home/lava/.local/share/toolhead-wear /usr/local/toolhead-wear
       fi
-      chown -R lava:lava /home/lava/.local/share/toolhead-wear 2>/dev/null || true
+      chown -hR lava:lava /home/lava/.local/share/toolhead-wear 2>/dev/null || true
     fi
     chmod -R a+rX /usr/local/toolhead-wear/ 2>/dev/null || true
     sync_ui_hook

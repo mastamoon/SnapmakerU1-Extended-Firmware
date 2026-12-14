@@ -63,23 +63,24 @@ def sync_ui_conf(sidebar_en=None, card_en=None, reload_web=True):
         _set_flag(CARD_FILE, bool(card_en))
     sb_active = os.path.exists(SIDEBAR_FILE)
     cd_active = os.path.exists(CARD_FILE)
-    feature_active = os.path.exists(FLAG_FILE) or sb_active or cd_active
-    if feature_active:
-        if os.path.exists(SIDEBAR_CONF_SRC):
-            os.makedirs(os.path.dirname(SIDEBAR_CONF_DST), exist_ok=True)
-            with open(SIDEBAR_CONF_SRC, "rb") as rf, open(SIDEBAR_CONF_DST, "wb") as wf:
-                wf.write(rf.read())
-            try:
-                os.chmod(SIDEBAR_CONF_DST, 0o644)
-            except OSError:
-                pass
-        _sync_ui_indexes(True)
-    else:
-        if os.path.exists(SIDEBAR_CONF_DST):
-            os.remove(SIDEBAR_CONF_DST)
-        _sync_ui_indexes(False)
-    if reload_web:
-        threading.Timer(0.2, _reload_nginx).start()
+    if hasattr(os, "geteuid") and os.geteuid() == 0:
+        feature_active = os.path.exists(FLAG_FILE) or sb_active or cd_active
+        if feature_active:
+            if os.path.exists(SIDEBAR_CONF_SRC):
+                os.makedirs(os.path.dirname(SIDEBAR_CONF_DST), exist_ok=True)
+                with open(SIDEBAR_CONF_SRC, "rb") as rf, open(SIDEBAR_CONF_DST, "wb") as wf:
+                    wf.write(rf.read())
+                try:
+                    os.chmod(SIDEBAR_CONF_DST, 0o644)
+                except OSError:
+                    pass
+            _sync_ui_indexes(True)
+        else:
+            if os.path.exists(SIDEBAR_CONF_DST):
+                os.remove(SIDEBAR_CONF_DST)
+            _sync_ui_indexes(False)
+        if reload_web:
+            threading.Timer(0.2, _reload_nginx).start()
     return {"sidebar": sb_active, "card": cd_active}
 
 WEAR_FILE = os.path.join(PDIR, "toolhead_wear.json")
@@ -128,27 +129,52 @@ def get_json(url):
         return json.loads(r.read().decode("utf-8"))
 
 def save_json(path, data):
-    os.makedirs(os.path.dirname(path), exist_ok=True)
-    persist = {k: v for k, v in data.items() if k != "slot_connected"}
-    tmp = f"{path}.tmp.{os.getpid()}"
-    with open(tmp, "w", encoding="utf-8") as f:
-        json.dump(persist, f, indent=2, sort_keys=True)
-    os.replace(tmp, path)
+    try:
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        persist = {k: v for k, v in data.items() if k != "slot_connected"}
+        tmp = f"{path}.tmp.{os.getpid()}"
+        with open(tmp, "w", encoding="utf-8") as f:
+            json.dump(persist, f, indent=2, sort_keys=True)
+        os.replace(tmp, path)
+    except Exception as exc:
+        print(f"[toolhead-wear] save_json failed for {path}: {exc}", file=sys.stderr, flush=True)
+        raise
 
 def blank_tool():
     return {"filament_mm": 0.0, "filament_g": 0.0, "switch_count": 0, "error_count": 0, "grams_by_material": {}, "last_material": None}
 
+def _safe_float(v, default=0.0):
+    try:
+        val = float(v if v is not None else default)
+        return val if math.isfinite(val) else default
+    except (TypeError, ValueError):
+        return default
+
+def _safe_int(v, default=0):
+    try:
+        return int(float(v if v is not None else default))
+    except (TypeError, ValueError):
+        return default
+
 def _clean_rec(src, include_slot=False):
     rec = blank_tool()
+    if not isinstance(src, dict):
+        return rec
     for k in ("filament_mm", "filament_g"):
         if k in src:
-            rec[k] = max(0.0, float(src[k] or 0.0))
+            rec[k] = max(0.0, _safe_float(src[k], 0.0))
     for k in ("switch_count", "error_count"):
         if k in src:
-            rec[k] = max(0, int(src[k] or 0))
+            rec[k] = max(0, _safe_int(src[k], 0))
     gbm = src.get("grams_by_material")
     if isinstance(gbm, dict):
-        rec["grams_by_material"] = {str(m).strip(): round(max(0.0, float(v or 0.0)), 4) for m, v in gbm.items() if str(m).strip() and float(v or 0.0) > 0}
+        cleaned_gbm = {}
+        for m, v in gbm.items():
+            mk = str(m).strip()
+            fv = _safe_float(v, 0.0)
+            if mk and fv > 0:
+                cleaned_gbm[mk] = round(max(0.0, fv), 4)
+        rec["grams_by_material"] = cleaned_gbm
     lm = src.get("last_material")
     if isinstance(lm, str) and lm.strip():
         rec["last_material"] = lm.strip()

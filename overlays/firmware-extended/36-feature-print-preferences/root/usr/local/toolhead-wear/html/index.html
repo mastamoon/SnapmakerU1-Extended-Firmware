@@ -311,9 +311,11 @@ async function loadAll(){
     it.sharePct=mode==="filament"?fPct:mode==="swaps"?sPct:(0.5*fPct+0.5*sPct);
   });
 
-  const ranked=[...items].sort((a,b)=>a.sharePct-b.sharePct||a.i-b.i);
+  const conn=items.filter(it=>it.d.connected!==false);
+  const ranked=[...(conn.length?conn:items)].sort((a,b)=>a.sharePct-b.sharePct||a.i-b.i);
   const rankOf={};
   ranked.forEach((item,r)=>{rankOf[item.i]=r;});
+  items.forEach(item=>{if(rankOf[item.i]===undefined)rankOf[item.i]=3;});
   const maxSharePct=ranked.reduce((mx,item)=>Math.max(mx,item.sharePct),0);
 
   const pick=ranked[0];
@@ -348,7 +350,7 @@ async function loadAll(){
           <div class="slot-title">T${i}</div>
           <span class="slot-mat">${esc(mat)}</span>
         </div>
-        <span class="badge rank-${r}">${RANKS[r]}</span>
+        <span class="badge rank-${r}">${d.connected===false?"Unplugged":RANKS[r]}</span>
       </div>
       <div class="score-block">
         <div class="score-row">

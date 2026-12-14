@@ -692,9 +692,11 @@
         it.sharePct = mode === "filament" ? fPct : mode === "swaps" ? sPct : (0.5 * fPct + 0.5 * sPct);
       });
 
-      const ranked = [...items].sort((a, b) => a.sharePct - b.sharePct || a.i - b.i);
+      const conn = items.filter(it => it.d.connected !== false);
+      const ranked = [...(conn.length ? conn : items)].sort((a, b) => a.sharePct - b.sharePct || a.i - b.i);
       const rankOf = {};
       ranked.forEach((it, r) => { rankOf[it.i] = r; });
+      items.forEach(it => { if (rankOf[it.i] === undefined) rankOf[it.i] = 3; });
       const maxSharePct = ranked.reduce((mx, it) => Math.max(mx, it.sharePct), 0);
 
       const pick = ranked[0];
@@ -724,7 +726,7 @@
                   <span class="thw-dot thw-r${r}"></span>
                   <strong>T${it.i}</strong>
                   <span class="thw-mat">${esc(it.mat)}</span>
-                  <span class="thw-badge thw-b${r}">${RANKS[r]}</span>
+                  <span class="thw-badge thw-b${r}">${it.d.connected === false ? 'Unplugged' : RANKS[r]}</span>
                 </span>
                 <span class="thw-right">
                   <span class="thw-meta">${rMeta}</span>

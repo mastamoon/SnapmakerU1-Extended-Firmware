@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qs, urlparse
-import json, math, os, re, signal, subprocess, sys, threading, time, urllib.request
+import base64, json, math, os, re, signal, socket, struct, subprocess, sys, threading, time, urllib.request
 
 MOONRAKER = "http://127.0.0.1:7125"
 PDIR = "/oem/printer_data/config/persistent"
@@ -114,8 +114,10 @@ STATE = {
     "tools": {},
     "hardware": {},
     "slot_hardware": {},
+    "slot_connected": {t: True for t in TOOLS},
     "sw_baseline": {},
 }
+_MISSING_STREAK = {t: 0 for t in TOOLS}
 STOP_EVENT = threading.Event()
 
 def on_sig(_s, _f):
@@ -127,9 +129,10 @@ def get_json(url):
 
 def save_json(path, data):
     os.makedirs(os.path.dirname(path), exist_ok=True)
+    persist = {k: v for k, v in data.items() if k != "slot_connected"}
     tmp = f"{path}.tmp.{os.getpid()}"
     with open(tmp, "w", encoding="utf-8") as f:
-        json.dump(data, f, indent=2, sort_keys=True)
+        json.dump(persist, f, indent=2, sort_keys=True)
     os.replace(tmp, path)
 
 def blank_tool():
@@ -207,33 +210,47 @@ def detect_hardware_map():
                 result[t] = hw
     return result
 
-def bind_hardware(st, hw_map):
+def bind_hardware(st, hw_map, confirm_missing=False):
     changed = False
     st.setdefault("hardware", {})
     st.setdefault("slot_hardware", {})
+    conn = st.setdefault("slot_connected", {t: True for t in TOOLS})
+    bus_active = len(hw_map) > 0
+    prev_recs = {t: _clean_rec(st["tools"].get(t) or {}) for t in TOOLS}
+    prev_hw_map = dict(st["slot_hardware"])
     for t in TOOLS:
         hw = hw_map.get(t)
         if not hw:
+            if bus_active:
+                _MISSING_STREAK[t] = _MISSING_STREAK.get(t, 0) + 1
+                if not confirm_missing or _MISSING_STREAK[t] >= 2:
+                    if conn.get(t, True) is not False:
+                        conn[t], changed = False, True
+                    if t in st["slot_hardware"]:
+                        st["slot_hardware"].pop(t, None)
+                        st["tools"][t] = blank_tool()
+                        changed = True
             continue
-        prev_hw = st["slot_hardware"].get(t)
+        _MISSING_STREAK[t] = 0
+        if conn.get(t) is not True:
+            conn[t], changed = True, True
         if hw not in st["hardware"]:
-            if prev_hw is None and any(st["tools"][t].get(k, 0) for k in ("filament_mm", "switch_count")):
-                rec = _clean_rec(st["tools"][t])
+            if prev_hw_map.get(t) is None and any(prev_recs[t].get(k, 0) for k in ("filament_mm", "switch_count")):
+                rec = prev_recs[t]
             else:
                 rec = blank_tool()
             rec["last_slot"] = t
             st["hardware"][hw] = rec
             changed = True
-        else:
-            if st["hardware"][hw].get("last_slot") != t:
-                st["hardware"][hw]["last_slot"] = t
-                changed = True
+        elif st["hardware"][hw].get("last_slot") != t:
+            st["hardware"][hw]["last_slot"] = t
+            changed = True
         for ot in TOOLS:
-            if ot != t and st["slot_hardware"].get(ot) == hw:
+            if ot != t and st["slot_hardware"].get(ot) == hw and hw_map.get(ot) != hw:
                 st["slot_hardware"].pop(ot, None)
                 st["tools"][ot] = blank_tool()
                 changed = True
-        if prev_hw != hw:
+        if st["slot_hardware"].get(t) != hw:
             st["slot_hardware"][t] = hw
             changed = True
         st["tools"][t] = st["hardware"][hw]
@@ -322,6 +339,7 @@ def load_state():
         "tools": {t: blank_tool() for t in TOOLS},
         "hardware": {},
         "slot_hardware": {},
+        "slot_connected": {t: True for t in TOOLS},
         "sw_baseline": {},
     }
     if os.path.exists(WEAR_FILE):
@@ -427,9 +445,11 @@ class Handler(BaseHTTPRequestHandler):
             out = json.loads(json.dumps(STATE))
         mode = out.get("score_mode") if out.get("score_mode") in VALID_MODES else "filament"
         out["score_mode"] = mode
+        conn_map = out.get("slot_connected") or {}
         for t in TOOLS:
             out["tools"][t]["score"] = wear_score(out["tools"][t], mode)
             out["tools"][t]["hardware_id"] = out.get("slot_hardware", {}).get(t)
+            out["tools"][t]["connected"] = bool(conn_map.get(t, True))
         out["enabled"] = os.path.exists(FLAG_FILE)
         self._send(200, out)
     def do_POST(self):
@@ -561,6 +581,89 @@ class Handler(BaseHTTPRequestHandler):
         self._send(400, {"error": "bad request"})
 
 
+class _MiniWS:
+    def __init__(self, host="127.0.0.1", port=7125, path="/websocket", timeout=2.0):
+        self.sock = socket.create_connection((host, port), timeout=timeout)
+        key = base64.b64encode(os.urandom(16)).decode("ascii")
+        req = (f"GET {path} HTTP/1.1\r\nHost: {host}:{port}\r\nUpgrade: websocket\r\n"
+               f"Connection: Upgrade\r\nSec-WebSocket-Key: {key}\r\nSec-WebSocket-Version: 13\r\n\r\n")
+        self.sock.sendall(req.encode("ascii"))
+        buf = b""
+        while b"\r\n\r\n" not in buf:
+            c = self.sock.recv(4096)
+            if not c: raise ConnectionError("ws handshake closed")
+            buf += c
+        hdr, self._rx = buf.split(b"\r\n\r\n", 1)
+        if b" 101 " not in hdr.split(b"\r\n", 1)[0]: raise ConnectionError("ws rejected")
+        self.sock.settimeout(timeout)
+
+    def _read(self, n):
+        while len(self._rx) < n:
+            c = self.sock.recv(4096)
+            if not c: raise ConnectionError("ws closed")
+            self._rx += c
+        out, self._rx = self._rx[:n], self._rx[n:]
+        return out
+
+    def _frame(self, op, data):
+        m, n = os.urandom(4), len(data)
+        h = bytearray([0x80 | (op & 0x0F)])
+        if n < 126: h.append(0x80 | n)
+        elif n < 65536: h.append(0x80 | 126); h.extend(struct.pack("!H", n))
+        else: h.append(0x80 | 127); h.extend(struct.pack("!Q", n))
+        h.extend(m)
+        self.sock.sendall(bytes(h) + bytes(b ^ m[i & 3] for i, b in enumerate(data)))
+
+    def send_json(self, obj):
+        self._frame(0x1, json.dumps(obj).encode("utf-8"))
+
+    def recv_json(self):
+        b0, b1 = self._read(2)
+        op, masked, ln = b0 & 0x0F, bool(b1 & 0x80), b1 & 0x7F
+        if ln == 126: ln = struct.unpack("!H", self._read(2))[0]
+        elif ln == 127: ln = struct.unpack("!Q", self._read(8))[0]
+        if ln > 2097152: raise ConnectionError("frame too large")
+        mk = self._read(4) if masked else None
+        d = self._read(ln)
+        if mk: d = bytes(b ^ mk[i & 3] for i, b in enumerate(d))
+        if op == 0x8: raise ConnectionError("peer closed")
+        if op == 0x9: self._frame(0xA, d); return None
+        return json.loads(d.decode("utf-8", errors="ignore")) if op == 0x1 else None
+
+    def close(self):
+        try: self.sock.close()
+        except Exception: pass
+
+def _merge_status(cache, patch):
+    for k, v in (patch or {}).items():
+        if isinstance(v, dict):
+            if isinstance(cache.get(k), dict): cache[k].update(v)
+            else: cache[k] = dict(v)
+
+def _apply_sample(kstate, ctx):
+    ps, th = kstate.get("print_stats") or {}, kstate.get("toolhead") or {}
+    printing = ps.get("state") == "printing"
+    active_t, raw_used, prev_t = th.get("extruder"), ps.get("filament_used"), ctx.get("tool")
+    dirty = False
+    with LOCK:
+        if raw_used is not None:
+            used, prev_u = float(raw_used), ctx.get("used")
+            ctx["used"] = used
+            ct = prev_t if (prev_t in STATE["tools"] and active_t and active_t != prev_t) else active_t
+            if printing and ct in STATE["tools"] and prev_u is not None and 0.0 < (used - prev_u) < 500.0:
+                e, dmm = STATE["tools"][ct], used - prev_u
+                e["filament_mm"] = round(e["filament_mm"] + dmm, 3)
+                mk = normalize_material_key(resolve_active_material(kstate, ct))
+                ag = mm_to_grams(dmm, mk)
+                e["filament_g"] = round(float(e.get("filament_g") or 0.0) + ag, 3)
+                bm = e.setdefault("grams_by_material", {})
+                bm[mk] = round(float(bm.get(mk) or 0.0) + ag, 3)
+                e["last_material"] = mk
+                dirty = True
+        if active_t in STATE["tools"]:
+            ctx["tool"] = active_t
+    return dirty
+
 def main():
     global STATE
     signal.signal(signal.SIGTERM, on_sig)
@@ -570,40 +673,58 @@ def main():
     ThreadingHTTPServer.allow_reuse_address = True
     srv = ThreadingHTTPServer(("127.0.0.1", 9095), Handler)
     threading.Thread(target=srv.serve_forever, daemon=True).start()
-    last_e, tsave, thw, dirty = {}, time.monotonic(), time.monotonic(), True
+    kstate, ctx, ws, dirty = {}, {}, None, True
+    tsave = thw = tsw = time.monotonic()
     while not STOP_EVENT.is_set():
         now = time.monotonic()
         if (now - thw) >= 10.0:
             thw = now
-            
-            hw_map = detect_hardware_map()
             with LOCK:
-                if bind_hardware(STATE, hw_map):
-                    dirty = True
-        try:
-            s = (get_json(f"{MOONRAKER}/printer/objects/query?print_task_config&print_stats&toolhead").get("result") or {}).get("status") or {}
-            ps = s.get("print_stats") or {}
-            printing = ps.get("state") == "printing"
-            active_t = (s.get("toolhead") or {}).get("extruder")
-            raw_used = ps.get("filament_used")
+                if bind_hardware(STATE, detect_hardware_map(), confirm_missing=True): dirty = True
+        if (now - tsw) >= 2.0:
+            tsw = now
             with LOCK:
-                if raw_used is not None:
-                    used, prev = float(raw_used), last_e.get("_used")
-                    last_e["_used"] = used
-                    if printing and active_t in STATE["tools"] and prev is not None and 0.0 < (used - prev) < 500.0:
-                        e = STATE["tools"][active_t]
-                        dmm = used - prev
-                        e["filament_mm"] = round(e["filament_mm"] + dmm, 3)
-                        mk = normalize_material_key(resolve_active_material(s, active_t)); ag = mm_to_grams(dmm, mk); e["filament_g"] = round(float(e.get("filament_g") or 0.0) + ag, 3); bm = e.setdefault("grams_by_material", {}); bm[mk] = round(float(bm.get(mk) or 0.0) + ag, 3); e["last_material"] = mk; dirty = True
-                if sync_sw(STATE):
-                    dirty = True
-        except Exception: pass
+                if sync_sw(STATE): dirty = True
+        if ws is None:
+            try:
+                ws = _MiniWS(timeout=2.0)
+                ws.send_json({"jsonrpc": "2.0", "method": "printer.objects.subscribe",
+                              "params": {"objects": {"print_task_config": None, "print_stats": None, "toolhead": None}}, "id": 1})
+            except Exception:
+                ws = None
+        if ws is not None:
+            try:
+                msg = ws.recv_json()
+                if isinstance(msg, dict):
+                    if msg.get("id") == 1 and isinstance((msg.get("result") or {}).get("status"), dict):
+                        _merge_status(kstate, msg["result"]["status"])
+                        if _apply_sample(kstate, ctx): dirty = True
+                    elif msg.get("method") == "notify_status_update":
+                        p0 = (msg.get("params") or [None])[0]
+                        if isinstance(p0, dict):
+                            _merge_status(kstate, p0)
+                            if _apply_sample(kstate, ctx): dirty = True
+                    elif msg.get("method") == "notify_klippy_ready":
+                        ws.close(); ws = None
+            except socket.timeout:
+                pass
+            except Exception:
+                ws.close(); ws = None
+        else:
+            try:
+                sh = (get_json(f"{MOONRAKER}/printer/objects/query?print_task_config&print_stats&toolhead").get("result") or {}).get("status") or {}
+                _merge_status(kstate, sh)
+                if _apply_sample(kstate, ctx): dirty = True
+            except Exception:
+                pass
+            STOP_EVENT.wait(2.0)
+        now = time.monotonic()
         if dirty and (now - tsave) >= 30.0:
             with LOCK:
                 STATE["updated_at"] = int(time.time())
                 try: save_json(WEAR_FILE, STATE); tsave, dirty = now, False
                 except Exception: pass
-        STOP_EVENT.wait(2.0)
+    if ws is not None: ws.close()
     srv.shutdown()
     with LOCK:
         STATE["updated_at"] = int(time.time())

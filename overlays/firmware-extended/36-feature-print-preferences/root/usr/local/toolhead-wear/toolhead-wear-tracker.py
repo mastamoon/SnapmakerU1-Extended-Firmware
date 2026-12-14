@@ -56,6 +56,26 @@ def _set_flag(flag_path, enabled):
     elif os.path.exists(flag_path):
         os.remove(flag_path)
 
+
+def ensure_web_permissions():
+    app_dir = os.path.dirname(os.path.realpath(__file__))
+    try:
+        if (os.stat(app_dir).st_mode & 0o777) != 0o755:
+            os.chmod(app_dir, 0o755)
+        for root_dir, dirs, files in os.walk(app_dir):
+            for d in dirs:
+                p = os.path.join(root_dir, d)
+                if (os.stat(p).st_mode & 0o777) != 0o755:
+                    os.chmod(p, 0o755)
+            for fn in files:
+                p = os.path.join(root_dir, fn)
+                mode = 0o755 if fn.endswith(".py") else 0o644
+                if (os.stat(p).st_mode & 0o777) != mode:
+                    os.chmod(p, mode)
+    except Exception as exc:
+        print(f"[toolhead-wear] chmod warning: {exc}", file=sys.stderr, flush=True)
+
+
 def sync_ui_conf(sidebar_en=None, card_en=None, reload_web=True):
     if sidebar_en is not None:
         _set_flag(SIDEBAR_FILE, bool(sidebar_en))
@@ -696,6 +716,12 @@ def main():
     signal.signal(signal.SIGINT, on_sig)
     with LOCK:
         STATE = load_state()
+    ensure_web_permissions()
+    script_path = os.path.realpath(__file__)
+    try:
+        initial_mtime = os.path.getmtime(script_path)
+    except OSError:
+        initial_mtime = None
     ThreadingHTTPServer.allow_reuse_address = True
     srv = ThreadingHTTPServer(("127.0.0.1", 9095), Handler)
     threading.Thread(target=srv.serve_forever, daemon=True).start()
@@ -705,6 +731,26 @@ def main():
         now = time.monotonic()
         if (now - thw) >= 10.0:
             thw = now
+            ensure_web_permissions()
+            if initial_mtime is not None:
+                try:
+                    if os.path.getmtime(script_path) != initial_mtime:
+                        print("[toolhead-wear] detected update on disk, reloading...", file=sys.stderr, flush=True)
+                        with LOCK:
+                            STATE["updated_at"] = int(time.time())
+                            try:
+                                save_json(WEAR_FILE, STATE)
+                            except Exception:
+                                pass
+                        if ws is not None:
+                            try:
+                                ws.close()
+                            except Exception:
+                                pass
+                        srv.server_close()
+                        os.execv(sys.executable, [sys.executable, "-B"] + sys.argv)
+                except OSError:
+                    pass
             with LOCK:
                 if bind_hardware(STATE, detect_hardware_map(), confirm_missing=True): dirty = True
         if (now - tsw) >= 2.0:

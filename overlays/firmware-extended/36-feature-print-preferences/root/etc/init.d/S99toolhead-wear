@@ -1,9 +1,9 @@
 #!/bin/sh
 
-# Escape caller cgroup (e.g. ext/firmware-config 48M limit) so spawned daemons run in root cgroup
 [ -w /sys/fs/cgroup/cgroup.procs ] && echo $$ > /sys/fs/cgroup/cgroup.procs 2>/dev/null || true
 DAEMON="/usr/local/toolhead-wear/toolhead-wear-tracker.py"
 PIDFILE="/var/run/toolhead-wear-tracker.pid"
+LOGFILE="/var/log/toolhead-wear.log"
 ENABLED_FLAG="/oem/printer_data/config/extended/toolhead_wear_balance.enabled"
 SIDEBAR_SRC="/usr/local/toolhead-wear/nginx-sidebar.conf"
 SIDEBAR_DST="/etc/nginx/fluidd.d/toolhead-wear-sidebar.conf"
@@ -18,29 +18,35 @@ sync_ui_hook() {
   done
 }
 
-chmod -R a+rX /usr/local/toolhead-wear 2>/dev/null || true
-
 case "$1" in
   start)
     if id lava >/dev/null 2>&1; then
-        [ -d /usr/local/toolhead-wear ] && chown -R lava:lava /usr/local/toolhead-wear 2>/dev/null || true
+      mkdir -p /home/lava/.local/share && chown lava:lava /home/lava/.local /home/lava/.local/share 2>/dev/null || true
+      if [ -d /usr/local/toolhead-wear ] && [ ! -L /usr/local/toolhead-wear ]; then
+        rm -rf /home/lava/.local/share/toolhead-wear
+        mv /usr/local/toolhead-wear /home/lava/.local/share/toolhead-wear
+        ln -s /home/lava/.local/share/toolhead-wear /usr/local/toolhead-wear
+      fi
+      chown -R lava:lava /home/lava/.local/share/toolhead-wear 2>/dev/null || true
     fi
+    chmod -R a+rX /usr/local/toolhead-wear/ 2>/dev/null || true
     sync_ui_hook
-    if [ ! -f "$ENABLED_FLAG" ]; then
-      exit 0
+    [ ! -f "$ENABLED_FLAG" ] && exit 0
+    [ -f "$PIDFILE" ] && kill -0 "$(cat "$PIDFILE")" 2>/dev/null && exit 0
+    touch "$LOGFILE"
+    if id lava >/dev/null 2>&1; then
+      chown lava:lava "$LOGFILE" 2>/dev/null || true
+      start-stop-daemon -S -b -m -c lava:lava -p "$PIDFILE" -x /bin/sh -- -c "exec /usr/bin/python3 -B \"$DAEMON\" >>\"$LOGFILE\" 2>&1"
+    else
+      start-stop-daemon -S -b -m -p "$PIDFILE" -x /bin/sh -- -c "exec /usr/bin/python3 -B \"$DAEMON\" >>\"$LOGFILE\" 2>&1"
     fi
-    if [ -f "$PIDFILE" ] && kill -0 "$(cat "$PIDFILE")" 2>/dev/null; then
-      exit 0
-    fi
-    nohup /usr/bin/python3 -B "$DAEMON" </dev/null >/var/log/toolhead-wear.log 2>&1 &
-    echo $! > "$PIDFILE"
     ;;
   stop)
     if [ -f "$PIDFILE" ]; then
-      kill "$(cat "$PIDFILE")" 2>/dev/null || true
+      start-stop-daemon -K -p "$PIDFILE" -s TERM 2>/dev/null || kill "$(cat "$PIDFILE")" 2>/dev/null || true
       rm -f "$PIDFILE"
     fi
-    for pid in $(pgrep -f "/usr/bin/python3 -B /usr/local/toolhead-wear/toolhead-wear-tracker.py" 2>/dev/null); do
+    for pid in $(pgrep -f "toolhead-wear-tracker.py" 2>/dev/null); do
       kill "$pid" 2>/dev/null || true
     done
     ;;

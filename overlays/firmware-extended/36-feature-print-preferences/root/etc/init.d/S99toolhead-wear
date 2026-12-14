@@ -10,7 +10,7 @@ SIDEBAR_DST="/etc/nginx/fluidd.d/toolhead-wear-sidebar.conf"
 SCRIPT_TAG='<script defer src="/toolhead-wear-sidebar.js"></script>'
 
 sync_ui_hook() {
-  [ -f "$SIDEBAR_SRC" ] && cp "$SIDEBAR_SRC" "$SIDEBAR_DST"
+  [ -f "$SIDEBAR_SRC" ] && cp "$SIDEBAR_SRC" "$SIDEBAR_DST" && chmod 644 "$SIDEBAR_DST"
   for idx in /home/lava/mainsail/index.html /home/lava/fluidd/index.html; do
     if [ -f "$idx" ] && ! grep -q "toolhead-wear-sidebar.js" "$idx"; then
       sed -i "s|</body>|${SCRIPT_TAG}</body>|" "$idx"
@@ -23,10 +23,7 @@ chmod -R a+rX /usr/local/toolhead-wear 2>/dev/null || true
 case "$1" in
   start)
     if id lava >/dev/null 2>&1; then
-        chown root:lava /usr/local 2>/dev/null || true
-        chmod 775 /usr/local 2>/dev/null || true
         [ -d /usr/local/toolhead-wear ] && chown -R lava:lava /usr/local/toolhead-wear 2>/dev/null || true
-        [ -d /usr/local/lcd-keep-awake ] && chown -R lava:lava /usr/local/lcd-keep-awake 2>/dev/null || true
     fi
     sync_ui_hook
     if [ ! -f "$ENABLED_FLAG" ]; then

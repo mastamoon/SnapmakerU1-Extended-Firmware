@@ -334,7 +334,7 @@ async function loadAll(){
   items.forEach(item=>{
     const r=rankOf[item.i];
     const {i,d,mat,sharePct}=item;
-    const barPct=maxSharePct>0?Math.round((sharePct/maxSharePct)*100):0;
+    const barPct=Math.max(0,Math.min(100,Number(sharePct.toFixed(1))));
     const hwId=String(d.hardware_id||"Unknown").replace(/[^A-Za-z0-9_-]/g,"");
     const meters=(Number(d.filament_mm||0)/1000).toFixed(2);
     const grams=Number(d.filament_g||0).toFixed(2);
@@ -355,7 +355,7 @@ async function loadAll(){
           <div class="score-val">${sharePct.toFixed(1)}<span class="score-unit">%</span></div>
           <span class="score-pct rank-${r}" title="Share of total machine usage">of total</span>
         </div>
-        <div class="bar-track"><div class="bar-fill rank-${r}" style="width:${barPct}%"></div></div>
+        <div class="bar-track" style="position:relative"><span style="position:absolute;left:25%;top:0;bottom:0;width:1.5px;background:rgba(255,255,255,.35);z-index:2;pointer-events:none" title="25% even split"></span><div class="bar-fill rank-${r}" style="width:${barPct}%"></div></div>
       </div>
       <div class="stats">
         ${mode!=="swaps"?`<div class="stat-row"><span class="muted">Filament</span><span>${meters} m (${grams} g)</span></div>`:""}

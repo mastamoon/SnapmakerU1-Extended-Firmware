@@ -712,7 +712,7 @@
       if (rowsEl) {
         rowsEl.innerHTML = items.map(it => {
           const r = rankOf[it.i];
-          const barPct = maxSharePct > 0 ? Math.round((it.sharePct / maxSharePct) * 100) : 0;
+          const barPct = Math.max(0, Math.min(100, Number(it.sharePct.toFixed(1))));
           const mStr = (Number(it.d.filament_mm || 0) / 1000).toFixed(2);
           const gStr = Number(it.d.filament_g || 0).toFixed(2);
           const swStr = Number(it.d.switch_count || 0);
@@ -731,7 +731,7 @@
                   <strong>${it.sharePct.toFixed(1)}%</strong>
                 </span>
               </div>
-              <div class="thw-track"><div class="thw-fill thw-r${r}" style="width:${barPct}%"></div></div>
+              <div class="thw-track" style="position:relative"><span style="position:absolute;left:25%;top:0;bottom:0;width:1.5px;background:rgba(255,255,255,.35);z-index:2;pointer-events:none" title="25% even split"></span><div class="thw-fill thw-r${r}" style="width:${barPct}%"></div></div>
             </div>`;
         }).join('');
       }

@@ -1,9 +1,8 @@
-# SPDX-License-Identifier: GPL-3.0-or-later
-# SPDX-PackageHomePage: https://github.com/paxx12-snapmaker-u1/SnapmakerU1-Extended-Firmware
-# SPDX-FileCopyrightText: Copyright (c) 2026 @paxx12
+# Toolhead Usage Monitor settings for Snapmaker U1 Extended Firmware
 
 settings:
   toolhead_usage:
+    label: Toolhead Usage Monitor
     items:
       toolhead_wear_enabled:
         label: Enable Toolhead Usage Monitor
@@ -22,7 +21,7 @@ settings:
                 mkdir -p /oem/printer_data/config/extended &&
                 chmod 755 /oem/printer_data/config/extended &&
                 touch /oem/printer_data/config/extended/toolhead_wear_balance.enabled /oem/printer_data/config/extended/toolhead_wear_sidebar.enabled /oem/printer_data/config/extended/toolhead_wear_card.enabled &&
-                chmod 644 /oem/printer_data/config/extended/toolhead_wear_balance.enabled &&
+                chmod 644 /oem/printer_data/config/extended/toolhead_wear_balance.enabled /oem/printer_data/config/extended/toolhead_wear_sidebar.enabled /oem/printer_data/config/extended/toolhead_wear_card.enabled &&
                 /etc/init.d/S99toolhead-wear start &&
                 /usr/local/bin/sync-print-preferences-update-manager.sh
           disabled:
@@ -31,7 +30,12 @@ settings:
               - bash
               - -xc
               - |
-                rm -f /oem/printer_data/config/extended/toolhead_wear_balance.enabled &&
-                /etc/init.d/S99toolhead-wear stop &&
+                rm -f /oem/printer_data/config/extended/toolhead_wear_balance.enabled /oem/printer_data/config/extended/toolhead_wear_sidebar.enabled /oem/printer_data/config/extended/toolhead_wear_card.enabled &&
+                /etc/init.d/S99toolhead-wear stop;
+                rm -f /etc/nginx/fluidd.d/toolhead-wear-sidebar.conf &&
+                for idx in /home/lava/mainsail/index.html /home/lava/fluidd/index.html; do
+                  [ -f "$idx" ] && sed -i 's|<script defer src="/toolhead-wear-sidebar.js"></script>||g' "$idx"
+                done &&
+                /etc/init.d/S50nginx reload;
                 /usr/local/bin/sync-print-preferences-update-manager.sh
         default: disabled

@@ -143,6 +143,12 @@ def _clean_rec(src, include_slot=False):
     for k in ("switch_count", "error_count"):
         if k in src:
             rec[k] = max(0, int(src[k] or 0))
+    gbm = src.get("grams_by_material")
+    if isinstance(gbm, dict):
+        rec["grams_by_material"] = {str(m).strip(): round(max(0.0, float(v or 0.0)), 4) for m, v in gbm.items() if str(m).strip() and float(v or 0.0) > 0}
+    lm = src.get("last_material")
+    if isinstance(lm, str) and lm.strip():
+        rec["last_material"] = lm.strip()
     if include_slot and isinstance(src.get("last_slot"), str):
         rec["last_slot"] = src["last_slot"]
     return rec
@@ -222,6 +228,11 @@ def bind_hardware(st, hw_map):
             if st["hardware"][hw].get("last_slot") != t:
                 st["hardware"][hw]["last_slot"] = t
                 changed = True
+        for ot in TOOLS:
+            if ot != t and st["slot_hardware"].get(ot) == hw:
+                st["slot_hardware"].pop(ot, None)
+                st["tools"][ot] = blank_tool()
+                changed = True
         if prev_hw != hw:
             st["slot_hardware"][t] = hw
             changed = True
@@ -238,9 +249,11 @@ def seed_history(st):
         if j.get("status") != "completed": continue
         m = j.get("metadata") or {}
         umm, ugr = m.get("filament_used_mm") or [], m.get("filament_weights") or m.get("filament_weight") or []
-        for i in range(min(4, len(umm))):
-            mm[i] += max(0.0, float(umm[i] or 0.0))
-            if i < len(ugr): gr[i] += max(0.0, float(ugr[i] or 0.0))
+        for i in range(min(4, max(len(umm), len(ugr)))):
+            g = max(0.0, float(ugr[i] or 0.0)) if i < len(ugr) else 0.0
+            mm[i] += max(0.0, float(umm[i] or 0.0)) if i < len(umm) else (g / 2.98 * 1000.0 if g > 0 else 0.0)
+            gr[i] += g
+    if sum(mm) <= 0 and sum(gr) <= 0: return False
     for i, t in enumerate(TOOLS):
         st["tools"][t]["filament_mm"], st["tools"][t]["filament_g"] = round(mm[i], 3), round(gr[i], 3)
     st["seeded_from_history"] = True
@@ -250,7 +263,8 @@ def _read_raw_sw():
     if not os.path.exists(SW_FILE):
         return None
     try:
-        sw = json.load(open(SW_FILE, "r", encoding="utf-8"))
+        with open(SW_FILE, "r", encoding="utf-8") as f:
+            sw = json.load(f)
         out = {}
         for t in TOOLS:
             if isinstance(sw.get(t), dict):
@@ -419,7 +433,11 @@ class Handler(BaseHTTPRequestHandler):
         out["enabled"] = os.path.exists(FLAG_FILE)
         self._send(200, out)
     def do_POST(self):
-        ln = int(self.headers.get("Content-Length") or 0)
+        if not (self.headers.get("Content-Type") or "").lower().startswith("application/json"):
+            return self._send(415, {"error": "json required"})
+        try: ln = int(self.headers.get("Content-Length") or 0)
+        except ValueError: return self._send(400, {"error": "bad length"})
+        if ln < 0: return self._send(400, {"error": "bad length"})
         if ln > 1048576:
             return self._send(413, {"error": "payload too large"})
         try:
@@ -506,6 +524,7 @@ class Handler(BaseHTTPRequestHandler):
                         new_tools[t] = _clean_rec(tools_in[t])
             if not new_hw and not new_tools:
                 return self._send(400, {"error": "no toolhead records selected"})
+
             hw_map = detect_hardware_map()
             with LOCK:
                 sync_sw(STATE)
@@ -541,7 +560,6 @@ class Handler(BaseHTTPRequestHandler):
             return self._send(200, {"ok": True, "merge": merge_mode, "restored_hardware_count": restored_count})
         self._send(400, {"error": "bad request"})
 
-os.system("chmod -R a+rX /usr/local/toolhead-wear 2>/dev/null || true")
 
 def main():
     global STATE
@@ -557,7 +575,7 @@ def main():
         now = time.monotonic()
         if (now - thw) >= 10.0:
             thw = now
-            os.system("chmod -R a+rX /usr/local/toolhead-wear 2>/dev/null || true")
+            
             hw_map = detect_hardware_map()
             with LOCK:
                 if bind_hardware(STATE, hw_map):

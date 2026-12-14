@@ -5,6 +5,7 @@ import json
 import os
 import struct
 import time
+import sys
 import urllib.request
 
 FLAG_FILE = "/oem/printer_data/config/extended/lcd_keep_awake.enabled"
@@ -71,8 +72,8 @@ def main():
                 if now - last_wake >= WAKE_INTERVAL:
                     send_wake_tap()
                     last_wake = now
-        except Exception:
-            pass
+        except Exception as exc:
+            print(f"[lcd-keep-awake] error: {exc}", file=sys.stderr, flush=True)
         time.sleep(POLL_INTERVAL)
 
 

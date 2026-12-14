@@ -8,6 +8,7 @@ NAME="lcd-keep-awake"
 DAEMON="/usr/local/lcd-keep-awake/lcd-keep-awake.py"
 PIDFILE="/var/run/$NAME.pid"
 ENABLED_FLAG="/oem/printer_data/config/extended/lcd_keep_awake.enabled"
+LOGFILE="/var/log/lcd-keep-awake.log"
 
 start() {
     if [ ! -f "$ENABLED_FLAG" ]; then
@@ -18,7 +19,8 @@ start() {
         echo "already running"
         return 0
     fi
-    start-stop-daemon -S -b -m -c lava:lava -p "$PIDFILE" -x /usr/bin/python3 -- "$DAEMON"
+    touch "\$LOGFILE"
+    start-stop-daemon -S -b -m -p "\$PIDFILE" -x /bin/sh -- -c "exec /usr/bin/python3 -B \"$DAEMON\" >>\"$LOGFILE\" 2>&1"
     echo "OK"
 }
 

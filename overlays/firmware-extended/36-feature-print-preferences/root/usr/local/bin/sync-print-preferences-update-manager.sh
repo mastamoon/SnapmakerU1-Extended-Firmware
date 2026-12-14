@@ -13,7 +13,7 @@ mkdir -p "$(dirname "$CFG")"
 type: zip
 channel: stable
 repo: mastamoon/snapmaker-u1-toolhead-wear
-path: /usr/local/toolhead-wear
+path: /home/lava/.local/share/toolhead-wear
 is_system_service: False
 EOF
   fi
@@ -24,7 +24,7 @@ EOF
 type: zip
 channel: stable
 repo: mastamoon/snapmaker-u1-keep-lcd-awake
-path: /usr/local/lcd-keep-awake
+path: /home/lava/.local/share/lcd-keep-awake
 is_system_service: False
 EOF
   fi

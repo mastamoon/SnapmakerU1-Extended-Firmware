@@ -11,6 +11,15 @@ ENABLED_FLAG="/oem/printer_data/config/extended/lcd_keep_awake.enabled"
 LOGFILE="/var/log/lcd-keep-awake.log"
 
 start() {
+    if id lava >/dev/null 2>&1; then
+        mkdir -p /home/lava/.local/share && chown lava:lava /home/lava/.local /home/lava/.local/share 2>/dev/null || true
+        if [ -d /usr/local/lcd-keep-awake ] && [ ! -L /usr/local/lcd-keep-awake ]; then
+            rm -rf /home/lava/.local/share/lcd-keep-awake
+            mv /usr/local/lcd-keep-awake /home/lava/.local/share/lcd-keep-awake
+            ln -s /home/lava/.local/share/lcd-keep-awake /usr/local/lcd-keep-awake
+        fi
+        chown -hR lava:lava /home/lava/.local/share/lcd-keep-awake 2>/dev/null || true
+    fi
     if [ ! -f "$ENABLED_FLAG" ]; then
         return 0
     fi
@@ -19,8 +28,8 @@ start() {
         echo "already running"
         return 0
     fi
-    touch "\$LOGFILE"
-    start-stop-daemon -S -b -m -p "\$PIDFILE" -x /bin/sh -- -c "exec /usr/bin/python3 -B \"$DAEMON\" >>\"$LOGFILE\" 2>&1"
+    touch "$LOGFILE"
+    start-stop-daemon -S -b -m -p "$PIDFILE" -x /bin/sh -- -c "exec /usr/bin/python3 -B \"$DAEMON\" >>\"$LOGFILE\" 2>&1"
     echo "OK"
 }
 

@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: GPL-3.0-or-later
 
+import fcntl
 import json
 import os
 import struct
@@ -33,11 +34,21 @@ def send_wake_tap():
             pkt = struct.pack("llHHi", int(now), int((now % 1) * 1000000), ev_type, code, value)
             os.write(fd, pkt)
 
+        def abs_max(code, default=0):
+            try:
+                buf = fcntl.ioctl(fd, 0x80184540 + code, b"\x00" * 24)
+                return struct.unpack("iiiiii", buf)[2]
+            except OSError:
+                return default
+
+        tap_x = max(0, abs_max(ABS_MT_POSITION_X, 0) - 2)
+        tap_y = 2
+
         for ev_type, code, val in (
             (EV_ABS, ABS_MT_SLOT, 0),
             (EV_ABS, ABS_MT_TRACKING_ID, 1),
-            (EV_ABS, ABS_MT_POSITION_X, 0),
-            (EV_ABS, ABS_MT_POSITION_Y, 0),
+            (EV_ABS, ABS_MT_POSITION_X, tap_x),
+            (EV_ABS, ABS_MT_POSITION_Y, tap_y),
             (EV_KEY, BTN_TOUCH, 1),
             (EV_SYN, SYN_REPORT, 0),
         ):
